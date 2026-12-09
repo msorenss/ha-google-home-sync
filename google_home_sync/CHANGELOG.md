@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Fix start-up error "s6-overlay-suexec: fatal: can only run as pid 1".
+
 ## 0.1.0
 
 - First version: Google sign-in that prepares the Google Cloud project (HomeGraph API, service account, key).
