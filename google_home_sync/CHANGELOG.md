@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Fix "404: Not Found" when opening the app from the sidebar.
+
 ## 0.1.1
 
 - Fix start-up error "s6-overlay-suexec: fatal: can only run as pid 1".

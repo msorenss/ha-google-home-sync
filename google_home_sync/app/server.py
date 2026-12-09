@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 
 import aiohttp
@@ -210,22 +211,41 @@ async def _cleanup(app: web.Application) -> None:
     await app["http"].close()
 
 
+ROUTES = {
+    ("GET", "/"): index,
+    ("GET", "/api/status"): status,
+    ("POST", "/api/google/login"): google_login,
+    ("POST", "/api/google/finish"): google_finish,
+    ("GET", "/api/google/projects"): google_projects,
+    ("POST", "/api/google/setup"): google_setup,
+    ("POST", "/api/key"): upload_key,
+    ("GET", "/api/entities"): entities,
+    ("POST", "/api/settings"): save_settings,
+    ("POST", "/api/apply"): apply,
+    ("POST", "/api/restart"): restart,
+}
+
+
+def normalize_path(path: str) -> str:
+    """Ingress can send paths like "////" or "//api/status"; collapse the extra slashes."""
+    path = re.sub(r"/{2,}", "/", path or "/")
+    if len(path) > 1:
+        path = path.rstrip("/")
+    return path or "/"
+
+
+async def dispatch(request: web.Request) -> web.StreamResponse:
+    handler = ROUTES.get((request.method, normalize_path(request.path)))
+    if handler is None:
+        return web.Response(status=404, text="Not found")
+    return await handler(request)
+
+
 def make_app() -> web.Application:
     app = web.Application(middlewares=[ingress_only])
     app.on_startup.append(_startup)
     app.on_cleanup.append(_cleanup)
-    app.router.add_get("/", index)
-    app.router.add_get("/api/status", status)
-    app.router.add_post("/api/google/login", google_login)
-    app.router.add_post("/api/google/finish", google_finish)
-    app.router.add_get("/api/google/projects", google_projects)
-    app.router.add_post("/api/google/setup", google_setup)
-    app.router.add_post("/api/key", upload_key)
-    app.router.add_get("/api/entities", entities)
-    app.router.add_post("/api/settings", save_settings)
-    app.router.add_post("/api/apply", apply)
-    app.router.add_post("/api/restart", restart)
-    app.router.add_static("/static", STATIC_DIR)
+    app.router.add_route("*", "/{tail:.*}", dispatch)
     return app
 
 

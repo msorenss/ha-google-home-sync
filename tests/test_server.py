@@ -97,3 +97,13 @@ async def test_full_apply_flow(client):
 async def test_only_ingress_allowed(client, monkeypatch):
     monkeypatch.setattr(server, "ALLOW_ANY_CLIENT", False)
     assert (await client.get("/api/status")).status == 403
+
+
+@pytest.mark.parametrize("path", ["/", "/api//status", "/api/status/"])
+async def test_ingress_paths_with_extra_slashes(client, path):
+    assert (await client.get(path)).status == 200
+
+
+def test_normalize_path():
+    assert server.normalize_path("////") == "/"
+    assert server.normalize_path("//api//status/") == "/api/status"
