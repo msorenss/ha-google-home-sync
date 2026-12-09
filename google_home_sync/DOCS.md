@@ -14,10 +14,11 @@ Google sign-in, the Google Cloud key, the YAML, and an entity picker instead of 
 
 The **Sign in with Google** button needs an OAuth client. You create it once, in any Google Cloud project you own:
 
-1. In [Google Cloud Console](https://console.cloud.google.com/), open **APIs & Services → OAuth consent screen**.
-   Choose **External**, fill in the app name and your email, and add your own Gmail address under **Test users**.
-2. Open **APIs & Services → Credentials → Create credentials → OAuth client ID**. Choose **Desktop app**.
-3. Copy the client ID and client secret into this app's **Configuration** tab and restart the app.
+1. In [Google Cloud Console](https://console.cloud.google.com/), open **Google Auth Platform**.
+2. **Branding**: enter an app name and your email as support email, and save.
+3. **Audience**: choose **External**, leave it in **Testing**, and add your own Gmail address under **Test users**.
+4. **Clients → Create client**: choose **Desktop app** as application type and select **Create**.
+5. Copy the client ID and client secret into this app's **Configuration** tab and restart the app.
 
 Google shows an "unverified app" warning on sign-in, because the client is yours and in testing. That is expected.
 
