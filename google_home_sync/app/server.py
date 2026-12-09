@@ -80,19 +80,32 @@ async def google_login(request: web.Request) -> web.Response:
     if not client_id:
         return _error("Google-inloggning är inte konfigurerad. Fyll i OAuth-klienten under appens Konfiguration.")
     url, pending = g.new_login(client_id)
-    request.app["pending_login"] = pending
+    logins: dict = request.app.setdefault("pending_logins", {})
+    now = time.time()
+    for state in [s for s, p in logins.items() if now - p.created > LOGIN_TTL]:
+        del logins[state]
+    logins[pending.state] = pending
     return web.json_response({"url": url})
 
 
 async def google_finish(request: web.Request) -> web.Response:
     body = await request.json()
-    pending: g.PendingLogin | None = request.app.get("pending_login")
+    logins: dict = request.app.setdefault("pending_logins", {})
+    code, state = g.parse_redirect(body.get("redirect", ""))
+    if state:
+        pending = logins.get(state)
+    else:
+        pending = max(logins.values(), key=lambda p: p.created, default=None)
     if not pending or time.time() - pending.created > LOGIN_TTL:
-        return _error("Inloggningen har gått ut. Börja om.")
-    code = g.parse_redirect(body.get("redirect", ""), pending.state)
+        return _error("Inloggningen har gått ut eller hör till en omstartad app. Tryck på Logga in med Google igen.")
     client_id, client_secret = _oauth_client()
-    tokens = await g.exchange_code(request.app["http"], client_id, client_secret, code, pending.verifier)
-    request.app["pending_login"] = None
+    try:
+        tokens = await g.exchange_code(request.app["http"], client_id, client_secret, code, pending.verifier)
+    except g.GoogleError as err:
+        raise g.GoogleError(
+            f"{err}. Koden kan bara användas en gång och går ut efter några minuter: logga in igen och klistra in den nya adressen direkt."
+        ) from err
+    logins.clear()
     request.app["google_token"] = tokens["access_token"]
     cloud = g.GoogleCloud(request.app["http"], tokens["access_token"])
     email = await cloud.email()

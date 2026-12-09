@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import json
 import secrets
 import time
@@ -62,23 +63,23 @@ def new_login(client_id: str) -> tuple[str, PendingLogin]:
     return f"{AUTH_URL}?{urlencode(params)}", PendingLogin(state, verifier, time.time())
 
 
-def parse_redirect(pasted: str, expected_state: str) -> str:
-    """Pull the authorization code out of the address the user pasted."""
-    pasted = (pasted or "").strip()
+def parse_redirect(pasted: str) -> tuple[str, str]:
+    """Pull the authorization code and state out of the address the user pasted.
+
+    Returns (code, state); state is "" when the user pasted only the code.
+    """
+    pasted = html.unescape((pasted or "").strip()).strip('"\'<> ')
     if not pasted:
         raise GoogleError("Klistra in adressen från webbläsaren.")
-    query = parse_qs(urlparse(pasted).query) if "?" in pasted else {}
-    if not query:
-        # The user may have pasted only the code.
-        return pasted
+    if "code=" not in pasted and "error=" not in pasted and "?" not in pasted:
+        return pasted, ""
+    query = parse_qs(pasted.split("?", 1)[1] if "?" in pasted else pasted)
     if "error" in query:
         raise GoogleError(f"Google svarade: {query['error'][0]}")
-    if query.get("state", [""])[0] != expected_state:
-        raise GoogleError("Adressen hör till en äldre inloggning. Börja om inloggningen.")
     code = query.get("code", [""])[0]
     if not code:
-        raise GoogleError("Hittade ingen kod i adressen.")
-    return code
+        raise GoogleError("Hittade ingen kod i adressen. Kopiera hela adressen från adressfältet.")
+    return code, query.get("state", [""])[0]
 
 
 async def exchange_code(

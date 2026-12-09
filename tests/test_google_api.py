@@ -15,14 +15,16 @@ def test_new_login_url_has_pkce_and_scopes():
 
 
 def test_parse_redirect():
-    assert g.parse_redirect("http://127.0.0.1:8765/?state=s1&code=abc&scope=x", "s1") == "abc"
-    assert g.parse_redirect("  rawcode  ", "s1") == "rawcode"
+    assert g.parse_redirect("http://127.0.0.1:8765/?state=s1&code=abc&scope=x") == ("abc", "s1")
+    # Pasted through something that HTML-escaped the address.
+    assert g.parse_redirect("http://127.0.0.1:8765/?state=s1&amp;iss=x&amp;code=4/0Ab&amp;scope=e") == ("4/0Ab", "s1")
+    assert g.parse_redirect("  rawcode  ") == ("rawcode", "")
     with pytest.raises(g.GoogleError):
-        g.parse_redirect("http://127.0.0.1:8765/?state=old&code=abc", "s1")
+        g.parse_redirect("http://127.0.0.1:8765/?error=access_denied&state=s1")
     with pytest.raises(g.GoogleError):
-        g.parse_redirect("http://127.0.0.1:8765/?error=access_denied&state=s1", "s1")
+        g.parse_redirect("http://127.0.0.1:8765/?state=s1")
     with pytest.raises(g.GoogleError):
-        g.parse_redirect("", "s1")
+        g.parse_redirect("")
 
 
 import base64

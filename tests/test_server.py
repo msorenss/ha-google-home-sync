@@ -107,3 +107,23 @@ async def test_ingress_paths_with_extra_slashes(client, path):
 def test_normalize_path():
     assert server.normalize_path("////") == "/"
     assert server.normalize_path("//api//status/") == "/api/status"
+
+
+async def test_finish_matches_any_recent_login_by_state(client, monkeypatch):
+    monkeypatch.setattr(st, "options", lambda: {"google_oauth_client_id": "cid", "google_oauth_client_secret": "sec"})
+    first = (await (await client.post("/api/google/login", json={})).json())["url"]
+    await client.post("/api/google/login", json={})  # user pressed the button again
+    from urllib.parse import parse_qs, urlparse
+
+    state1 = parse_qs(urlparse(first).query)["state"][0]
+    seen = {}
+
+    async def fake_exchange(session, cid, secret, code, verifier):
+        seen["code"] = code
+        raise server.g.GoogleError("invalid_grant")
+
+    monkeypatch.setattr(server.g, "exchange_code", fake_exchange)
+    resp = await client.post("/api/google/finish", json={"redirect": f"http://127.0.0.1:8765/?state={state1}&amp;code=c1"})
+    body = await resp.json()
+    assert seen["code"] == "c1"  # the older login was still accepted
+    assert "en gång" in body["error"]
