@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4
+
+- Sign-in continues even if Google will not list your projects; type the project ID instead.
+- Errors are written to the app log.
+
 ## 0.1.3
 
 - Google sign-in accepts the address from an earlier attempt and HTML-escaped addresses, with clearer errors.

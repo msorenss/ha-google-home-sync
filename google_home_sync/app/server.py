@@ -35,8 +35,10 @@ async def ingress_only(request: web.Request, handler):
     try:
         return await handler(request)
     except (g.GoogleError, HAError, cw.ConfigConflict, ValueError) as err:
+        LOG.warning("%s %s failed: %s", request.method, request.path, err)
         return _error(str(err))
     except aiohttp.ClientError as err:
+        LOG.warning("%s %s network error: %s", request.method, request.path, err)
         return _error(f"Nätverksfel: {err}", 502)
 
 
@@ -66,7 +68,7 @@ async def status(request: web.Request) -> web.Response:
             "project_id": s["project_id"],
             "has_key": cw.has_service_account(CONFIG_DIR),
             "google_email": s["google_email"],
-            "google_signed_in": bool(app.get("google_token")),
+            "google_signed_in": bool(app["rt"].get("google_token")),
             "oauth_configured": bool(client_id),
             "ga_loaded": ga_loaded,
             "settings": {k: s[k] for k in ("domains", "entities", "report_state", "secure_devices_pin")},
@@ -80,7 +82,7 @@ async def google_login(request: web.Request) -> web.Response:
     if not client_id:
         return _error("Google-inloggning är inte konfigurerad. Fyll i OAuth-klienten under appens Konfiguration.")
     url, pending = g.new_login(client_id)
-    logins: dict = request.app.setdefault("pending_logins", {})
+    logins: dict = request.app["rt"]["pending_logins"]
     now = time.time()
     for state in [s for s, p in logins.items() if now - p.created > LOGIN_TTL]:
         del logins[state]
@@ -90,7 +92,7 @@ async def google_login(request: web.Request) -> web.Response:
 
 async def google_finish(request: web.Request) -> web.Response:
     body = await request.json()
-    logins: dict = request.app.setdefault("pending_logins", {})
+    logins: dict = request.app["rt"]["pending_logins"]
     code, state = g.parse_redirect(body.get("redirect", ""))
     if state:
         pending = logins.get(state)
@@ -106,17 +108,23 @@ async def google_finish(request: web.Request) -> web.Response:
             f"{err}. Koden kan bara användas en gång och går ut efter några minuter: logga in igen och klistra in den nya adressen direkt."
         ) from err
     logins.clear()
-    request.app["google_token"] = tokens["access_token"]
+    request.app["rt"]["google_token"] = tokens["access_token"]
     cloud = g.GoogleCloud(request.app["http"], tokens["access_token"])
     email = await cloud.email()
     s = st.load()
     s["google_email"] = email
     st.save(s)
-    return web.json_response({"email": email, "projects": await cloud.list_projects()})
+    try:
+        projects, warning = await cloud.list_projects(), ""
+    except g.GoogleError as err:
+        # Usually Cloud Resource Manager API is off in the OAuth client's project; the user can type the ID.
+        LOG.warning("Could not list projects: %s", err)
+        projects, warning = [], str(err)
+    return web.json_response({"email": email, "projects": projects, "warning": warning})
 
 
 async def google_projects(request: web.Request) -> web.Response:
-    token = request.app.get("google_token")
+    token = request.app["rt"].get("google_token")
     if not token:
         return _error("Logga in med Google först.")
     cloud = g.GoogleCloud(request.app["http"], token)
@@ -124,7 +132,7 @@ async def google_projects(request: web.Request) -> web.Response:
 
 
 async def google_setup(request: web.Request) -> web.Response:
-    token = request.app.get("google_token")
+    token = request.app["rt"].get("google_token")
     if not token:
         return _error("Logga in med Google först.")
     project_id = ((await request.json()).get("project_id") or "").strip()
@@ -256,6 +264,7 @@ async def dispatch(request: web.Request) -> web.StreamResponse:
 
 def make_app() -> web.Application:
     app = web.Application(middlewares=[ingress_only])
+    app["rt"] = {"pending_logins": {}, "google_token": None}
     app.on_startup.append(_startup)
     app.on_cleanup.append(_cleanup)
     app.router.add_route("*", "/{tail:.*}", dispatch)

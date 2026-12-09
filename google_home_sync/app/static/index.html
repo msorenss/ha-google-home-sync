@@ -82,7 +82,7 @@
         </div>
         <div id="google-project" hidden>
           <p>Inloggad som <strong id="google-email"></strong>. Välj det Google Cloud-projekt du vill använda:</p>
-          <div class="row"><select id="project-select"></select><button class="primary" id="btn-setup">Förbered projektet</button></div>
+          <div class="row"><select id="project-select"></select><input type="text" id="project-manual" placeholder="…eller skriv projekt-ID"><button class="primary" id="btn-setup">Förbered projektet</button></div>
         </div>
         <p id="google-done" hidden>Klart: projektet <code id="done-project"></code> har en nyckel.</p>
         <p id="oauth-missing" class="muted" hidden>Google-inloggning är inte konfigurerad för appen. Använd uppladdningen nedan, eller fyll i en OAuth-klient under appens Konfiguration (se dokumentationen).</p>
@@ -315,13 +315,16 @@ $("btn-finish").addEventListener("click", async () => {
     $("project-select").innerHTML = res.projects.map((p) => `<option value="${esc(p.id)}" ${p.id === status.project_id ? "selected" : ""}>${esc(p.name)} (${esc(p.id)})</option>`).join("");
     $("google-signin").hidden = true;
     $("google-project").hidden = false;
-    if (!res.projects.length) show($("setup-msg"), "Kontot har inga Google Cloud-projekt. Skapa ett i Google Cloud Console och logga in igen.", "warn");
+    $("project-select").hidden = !res.projects.length;
+    $("project-manual").value = res.projects.length ? "" : (status.project_id || "");
+    if (res.warning) show($("setup-msg"), "Kunde inte lista dina projekt, så skriv projekt-ID:t själv. Aktivera gärna Cloud Resource Manager API i projektet. Googles svar: " + res.warning, "warn");
+    else if (!res.projects.length) show($("setup-msg"), "Kontot har inga Google Cloud-projekt. Skapa ett i Google Cloud Console och logga in igen.", "warn");
   } catch (err) { show($("setup-msg"), err.message, "err"); }
   $("btn-finish").disabled = false;
 });
 
 $("btn-setup").addEventListener("click", async () => {
-  const project_id = $("project-select").value;
+  const project_id = $("project-manual").value.trim() || $("project-select").value;
   $("btn-setup").disabled = true;
   show($("setup-msg"), "Aktiverar API:er och skapar nyckel. Det kan ta upp till en minut…", "warn");
   try {

@@ -96,7 +96,8 @@ async def exchange_code(
     async with session.post(TOKEN_URL, data=data) as resp:
         body = await resp.json(content_type=None)
         if resp.status != 200:
-            raise GoogleError(f"Inloggningen misslyckades: {body.get('error_description') or body.get('error')}")
+            detail = body.get("error_description") or ""
+            raise GoogleError(f"Inloggningen misslyckades ({body.get('error')}{': ' + detail if detail else ''})")
         return body
 
 
