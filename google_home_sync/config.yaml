@@ -1,5 +1,5 @@
 name: Google Home Sync
-version: "0.1.5"
+version: "0.1.6"
 slug: google_home_sync
 description: Free sync between Home Assistant and Google Home, with sign-in and an entity picker
 url: https://github.com/msorenss/ha-google-home-sync

@@ -10,7 +10,7 @@ a simple page to pick which domains and entities Google sees.
    `https://github.com/msorenss/ha-google-home-sync`.
 2. Install **Google Home Sync**, start it and open it from the sidebar.
 
-See [DOCS.md](google_home_sync/DOCS.md) for the full setup.
+See [DOCS.md](google_home_sync/DOCS.md) for the full setup (about 30 minutes the first time) and troubleshooting.
 
 ## Status
 

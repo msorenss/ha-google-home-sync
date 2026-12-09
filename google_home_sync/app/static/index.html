@@ -103,6 +103,7 @@
       <div class="step-head"><span class="dot">4</span>Aktivera och länka i Google Home-appen</div>
       <div class="step-body">
         <p>Välj vad som ska synas nedan och tryck <strong>Spara och synka</strong>. Första gången behöver Home Assistant startas om.</p>
+        <p>Kontrollera sedan att <code id="ga-url"></code> svarar <strong>405</strong> (inte 404) i mobilen.</p>
         <p>Sedan, i Google Home-appen: <strong>Enheter → + Lägg till → Fungerar med Google Home</strong>, välj <code id="test-name">[test] …</code> och logga in med ditt Home Assistant-konto.</p>
       </div>
     </div>
@@ -203,10 +204,10 @@ function renderSetup() {
   $("s-console-body").innerHTML = `
     <ol class="steps">
       <li>Öppna <a href="https://console.home.google.com/projects" target="_blank" rel="noopener">Google Home Developer Console</a>, välj <strong>Create a Project</strong> och koppla det till Google Cloud-projektet <code>${esc(pid)}</code> (välj det i listan om du får frågan).</li>
-      <li>Välj <strong>Add a Cloud-to-Cloud integration</strong> → <strong>Next: Develop</strong> → <strong>Next: Setup</strong>. Kryssa i enhetstyperna och ladda upp valfri ikon på 144 × 144 pixlar.</li>
+      <li>Välj <strong>Add a Cloud-to-Cloud integration</strong> → <strong>Next: Develop</strong> → <strong>Next: Setup</strong>. Kryssa i enhetstyperna (öppnas inte listan: zooma ut eller spara och ladda om sidan). Ikonen ska vara en PNG på exakt 144 × 144 pixlar med filnamnet <code>${esc(pid)}.png</code>.</li>
       <li>Under <strong>Account Linking</strong>, fyll i:
         <table>
-          <tr><td>OAuth Client ID</td><td>${copyable("https://oauth-redirect.googleusercontent.com/r/" + pid)}</td></tr>
+          <tr><td>OAuth Client ID<br><span class="muted">(inte din Desktop-klient)</span></td><td>${copyable("https://oauth-redirect.googleusercontent.com/r/" + pid)}</td></tr>
           <tr><td>Client Secret</td><td>${copyable("homeassistant")}</td></tr>
           <tr><td>Authorization URL</td><td>${copyable(base + "/auth/authorize")}</td></tr>
           <tr><td>Token URL</td><td>${copyable(base + "/auth/token")}</td></tr>
@@ -216,7 +217,8 @@ function renderSetup() {
       </li>
       <li>Lämna Local fulfillment, App Flip och rutan om HTTP basic auth tomma. Välj <strong>Save</strong>. Projektet står som Draft, det är rätt.</li>
     </ol>`;
-  $("test-name").textContent = "[test] " + (status.project_id ? "ditt projektnamn" : "…");
+  $("ga-url").textContent = base + "/api/google_assistant";
+  $("test-name").textContent = "[test] ditt integrationsnamn";
   markDone("s-link", status.ga_loaded);
 
   if (!status.config_dir_ok) show($("setup-msg"), "Appen hittar inte Home Assistants configuration.yaml. Uppdatera eller installera om appen.", "err");

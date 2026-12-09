@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+
+- Rewritten documentation based on the first real install: APIs to enable, Desktop OAuth client, icon file name, troubleshooting.
+- Clearer hints in the Developer Console step.
+
 ## 0.1.5
 
 - Fix: the app wrote its files to the wrong folder, so Home Assistant never loaded the Google configuration.

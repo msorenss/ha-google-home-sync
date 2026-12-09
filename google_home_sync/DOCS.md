@@ -1,41 +1,144 @@
 # Google Home Sync
 
 Shares your Home Assistant entities with Google Home and "Hey Google", without Nabu Casa.
-It uses Home Assistant's built-in `google_assistant` integration and takes care of its setup:
-Google sign-in, the Google Cloud key, the YAML, and an entity picker instead of hand-written config.
+It uses Home Assistant's built-in `google_assistant` integration and does its setup for you:
+Google sign-in, the Google Cloud key, the YAML, and a page to pick entities instead of hand-written config.
 
-## Before you start
+Plan on about 30 minutes the first time. Afterwards you only use the entity list.
 
-- Home Assistant must be reachable from the internet over HTTPS, for example with the DuckDNS app
-  and Let's Encrypt. Set the address under **Settings → System → Network → Internet**.
-- You need a Google account with a Google Cloud project (a free one is enough).
+## What you need
 
-## One-time: an OAuth client for the sign-in button
+- Home Assistant OS, reachable from the internet over HTTPS with a valid certificate,
+  for example the DuckDNS app with Let's Encrypt.
+- That address set under **Settings → System → Network → Home Assistant URL → Internet**.
+- A Google account with a Google Cloud project. A free project is enough. Below, `PROJECT_ID` is its ID.
 
-The **Sign in with Google** button needs an OAuth client. You create it once, in any Google Cloud project you own:
+Test the address on your phone with Wi-Fi turned off. The Home Assistant login page should open
+without a certificate warning.
 
-1. In [Google Cloud Console](https://console.cloud.google.com/), open **Google Auth Platform**.
-2. **Branding**: enter an app name and your email as support email, and save.
-3. **Audience**: choose **External**, leave it in **Testing**, and add your own Gmail address under **Test users**.
-4. **Clients → Create client**: choose **Desktop app** as application type and select **Create**.
-5. Copy the client ID and client secret into this app's **Configuration** tab and restart the app.
+## 1. Prepare Google Cloud (once, about 10 minutes)
 
-Google shows an "unverified app" warning on sign-in, because the client is yours and in testing. That is expected.
+All of this is in [Google Cloud Console](https://console.cloud.google.com/), in project `PROJECT_ID`.
 
-Without an OAuth client you can still use the app: upload a service account key that you create yourself.
+### Turn on three APIs
 
-## Setup in the app
+Under **APIs & Services → Library**, search for and enable:
 
-1. **External address**: the app shows the address Google will use.
-2. **Sign in with Google**: after sign-in your browser lands on a page at `http://127.0.0.1` that does not load.
-   Copy that whole address into the app. Pick your project and the app enables HomeGraph API,
+- **Cloud Resource Manager API**
+- **Service Usage API**
+- **Identity and Access Management (IAM) API**
+
+Without them the sign-in works, but the app cannot list your projects or create the key.
+
+### Create the OAuth client for the sign-in button
+
+Open **Google Auth Platform** in the menu.
+
+1. **Branding**: fill in only the app name (for example `HA Google Home Sync`), your email as
+   user support email, and your email under developer contact information. Leave the logo,
+   app domain and authorized domain fields **empty**. A logo or a domain makes Google require verification.
+2. **Audience**: choose **External**, leave the status on **Testing**, and add your own Gmail address under **Test users**.
+3. **Clients → Create client**: choose application type **Desktop app**, give it a name and select **Create**.
+4. Copy the **Client ID** and **Client secret**.
+
+"Your branding needs to be verified" can be ignored. It only matters for apps published to other people.
+
+If you created a **Web application** client by mistake, sign-in fails with `redirect_uri_mismatch`.
+Either create a Desktop app client, or add `http://127.0.0.1:8765/` (with the trailing slash) under
+**Authorized redirect URIs** and wait a few minutes.
+
+## 2. Install and configure the app
+
+1. **Settings → Apps → App store → ⋮ → Repositories**, add `https://github.com/msorenss/ha-google-home-sync`.
+2. Install **Google Home Sync**.
+3. On its **Configuration** tab, paste the client ID into `google_oauth_client_id` and the
+   secret into `google_oauth_client_secret`. Save and start the app.
+4. Open **Google Home** in the sidebar.
+
+## 3. Sign in with Google
+
+1. Select **Sign in with Google** and choose your account.
+2. Google warns that the app is not verified. Select **Continue**: the client is your own.
+3. You end up on a page at `http://127.0.0.1:8765/…` that says the site can't be reached.
+   **That is expected.** Copy the whole address from the address bar, paste it into the app and select **Continue**.
+4. Pick `PROJECT_ID` (or type it) and select **Prepare project**. The app turns on HomeGraph API,
    creates a service account and saves its key.
-3. **Google Home Developer Console**: this is the one step Google does not offer an API for.
-   The app shows every value to paste, with your address and project ID filled in.
-4. **Save and sync**, restart Home Assistant the first time, then in the Google Home app choose
-   **Devices → Add → Works with Google Home → [test] your project**.
 
-## What the app changes
+The code in that address works once and expires after a few minutes. If it fails, sign in again
+and paste the new address straight away.
+
+No OAuth client? Under **Upload the key yourself** you can upload a service account JSON key
+that you created in Google Cloud Console, with HomeGraph API enabled.
+
+## 4. Create the integration in Google Home Developer Console (about 5 minutes)
+
+Google has no API for this step, so it is done by hand. The app shows every value with a copy button.
+
+1. Open [Google Home Developer Console](https://console.home.google.com/projects), select
+   **Create a Project** and connect it to `PROJECT_ID`.
+2. Select **Add a Cloud-to-Cloud integration → Next: Develop → Next: Setup**.
+3. **Integration name**: anything. It shows in the Google Home app as `[test] <name>`.
+4. **Device type**: pick the types you use, such as Light, Switch, Outlet, Scene, Thermostat, Fan.
+   If the list does not open, zoom out, save the rest of the page first and reload, or try a private window.
+5. **App icon**: a transparent PNG of exactly 144 × 144 pixels, and the file **must be named `PROJECT_ID.png`**.
+6. **Account Linking**:
+
+   | Field | Value |
+   | --- | --- |
+   | OAuth Client ID | `https://oauth-redirect.googleusercontent.com/r/PROJECT_ID` |
+   | Client secret | Any text without special characters, for example `homeassistant` |
+   | Authorization URL | `https://YOUR_ADDRESS/auth/authorize` |
+   | Token URL | `https://YOUR_ADDRESS/auth/token` |
+   | Cloud fulfillment URL | `https://YOUR_ADDRESS/api/google_assistant` |
+   | Scopes | `email` and `name` |
+
+   The OAuth Client ID here is **not** the Desktop client from step 1; it is Google's own address for your project.
+7. Leave Local fulfillment, App Flip and "transmit Client ID and secret via HTTP basic auth header" empty.
+   Select **Save**. The project stays in **Draft**, which is correct.
+
+## 5. Choose what Google sees, and link
+
+1. In the app, tick the domains to share. Untick single entities you don't want, and set names or aliases if you like.
+   Start small, for example only `light` and `switch`.
+2. Select **Save and sync**. The first time, select **Restart now**.
+3. Check that `https://YOUR_ADDRESS/api/google_assistant` now answers **405** (not 404).
+4. In the Google Home app: **Devices → Add → Works with Google Home**, choose **[test] <name>**
+   and sign in with your Home Assistant account. Remove any Home Assistant shortcut from your
+   phone's home screen first, or the sign-in opens the wrong app.
+
+Later changes: tick or untick in the app and select **Save and sync**. No restart is needed.
+
+## Rooms
+
+Home Assistant sends each entity's **area** to Google as the suggested room, so a light in the area
+Attic lands in Attic. The room column in the app shows that area in grey; fill it in only to use a
+different room in Google. Google uses the suggestion when a device is first added, so moving it in
+Home Assistant later does not move it in Google.
+
+## Troubleshooting
+
+| What you see | Cause and fix |
+| --- | --- |
+| `redirect_uri_mismatch` when signing in | The OAuth client is a Web application. See step 1. |
+| "This site can't be reached" at `127.0.0.1` | Expected. Copy that address into the app. |
+| Sign-in works but no projects are listed | Cloud Resource Manager API is off. Turn it on, or type the project ID. |
+| `/api/google_assistant` answers 404 | Home Assistant has not loaded the integration. Select **Save and sync** and restart Home Assistant. |
+| `/api/google_assistant` does not load at all | Google cannot reach Home Assistant either. Check DuckDNS, port forwarding and the certificate. |
+| "Could not reach [test] …" in the Google Home app | Usually the 404 above. If the address answers 405, turn on debug logging (below) and link again. |
+| Devices don't update in Google | HomeGraph API is off, or the key is missing. Sign in again and select **Prepare project**. |
+
+Debug logging, in `configuration.yaml`:
+
+```yaml
+logger:
+  default: warning
+  logs:
+    homeassistant.components.google_assistant: debug
+```
+
+The app's own errors are in its **Log** tab.
+
+## What the app changes in Home Assistant
 
 - `google_home_sync/google_assistant.yaml` and `google_home_sync/service_account.json` in your config folder.
 - One line at the end of `configuration.yaml`:
