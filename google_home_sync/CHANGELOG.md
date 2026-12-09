@@ -1,0 +1,7 @@
+# Changelog
+
+## 0.1.0
+
+- First version: Google sign-in that prepares the Google Cloud project (HomeGraph API, service account, key).
+- Guided Google Home Developer Console step with your own values filled in.
+- Pick domains and entities to share, with names, aliases and rooms. Writes the YAML, reloads and syncs.

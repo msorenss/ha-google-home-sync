@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Google Home Sync</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #fff; --text: #1c1f24; --muted: #5f6673; --line: #e2e5ea;
+    --accent: #1a73e8; --ok: #188038; --warn: #b06000; --err: #c5221f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111418; --card: #1b1f25; --text: #e8eaed; --muted: #9aa0a6; --line: #2d333b;
+      --accent: #8ab4f8; --ok: #81c995; --warn: #fdd663; --err: #f28b82; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+  h3 { font-size: 15px; margin: 16px 0 6px; }
+  p { margin: 6px 0; }
+  .muted { color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-top: 16px; }
+  .step { border-top: 1px solid var(--line); padding: 14px 0; }
+  .step:first-of-type { border-top: 0; }
+  .step-head { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  .dot { width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 12px; border: 2px solid var(--line); flex: none; }
+  .dot.done { background: var(--ok); border-color: var(--ok); color: #fff; }
+  .step-body { margin-left: 32px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 7px 14px; border-radius: 8px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  input[type=text], input[type=password], select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); width: 100%; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+  .row > input, .row > select { flex: 1; min-width: 200px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { font-size: 13px; color: var(--muted); font-weight: 500; }
+  td input[type=text] { padding: 4px 6px; font-size: 14px; }
+  code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 13px; word-break: break-all; }
+  .copy { font-size: 12px; padding: 2px 8px; margin-left: 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 16px; padding: 3px 10px; cursor: pointer; user-select: none; font-size: 14px; }
+  .chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .chip input { display: none; }
+  .msg { margin-top: 10px; padding: 8px 12px; border-radius: 8px; display: none; }
+  .msg.show { display: block; }
+  .msg.ok { background: color-mix(in srgb, var(--ok) 15%, transparent); }
+  .msg.err { background: color-mix(in srgb, var(--err) 15%, transparent); }
+  .msg.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+  .domain { font-size: 12px; color: var(--muted); }
+  .override { font-size: 11px; color: var(--accent); }
+  .sticky { position: sticky; bottom: 0; background: var(--card); padding-top: 12px; display: flex; gap: 8px; align-items: center; }
+  details summary { cursor: pointer; color: var(--accent); }
+  ol.steps { padding-left: 20px; margin: 6px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Google Home Sync</h1>
+  <p class="muted" id="headline">Laddar…</p>
+
+  <section class="card" id="setup">
+    <h2>Kom igång</h2>
+
+    <div class="step" id="s-url">
+      <div class="step-head"><span class="dot">1</span>Extern adress</div>
+      <div class="step-body" id="s-url-body"></div>
+    </div>
+
+    <div class="step" id="s-google">
+      <div class="step-head"><span class="dot">2</span>Logga in med Google och förbered projektet</div>
+      <div class="step-body">
+        <div id="google-signin">
+          <p>Appen aktiverar HomeGraph API och skapar nyckeln Home Assistant behöver, i ditt Google Cloud-projekt.</p>
+          <div class="row"><button class="primary" id="btn-login">Logga in med Google</button></div>
+          <div id="paste-box" hidden>
+            <p>Efter inloggningen hamnar du på en sida som inte laddar (adressen börjar med <code>http://127.0.0.1</code>). Det är meningen. Kopiera hela adressen från adressfältet och klistra in den här:</p>
+            <div class="row"><input type="text" id="redirect" placeholder="http://127.0.0.1:8765/?state=…&code=…"><button id="btn-finish">Fortsätt</button></div>
+          </div>
+        </div>
+        <div id="google-project" hidden>
+          <p>Inloggad som <strong id="google-email"></strong>. Välj det Google Cloud-projekt du vill använda:</p>
+          <div class="row"><select id="project-select"></select><button class="primary" id="btn-setup">Förbered projektet</button></div>
+        </div>
+        <p id="google-done" hidden>Klart: projektet <code id="done-project"></code> har en nyckel.</p>
+        <p id="oauth-missing" class="muted" hidden>Google-inloggning är inte konfigurerad för appen. Använd uppladdningen nedan, eller fyll i en OAuth-klient under appens Konfiguration (se dokumentationen).</p>
+        <details id="manual-key">
+          <summary>Ladda upp nyckeln själv i stället</summary>
+          <p class="muted">Skapa ett tjänstekonto i Google Cloud Console, aktivera HomeGraph API och ladda ner en JSON-nyckel. Välj filen här.</p>
+          <div class="row"><input type="file" id="key-file" accept="application/json,.json"><button id="btn-upload">Ladda upp</button></div>
+        </details>
+      </div>
+    </div>
+
+    <div class="step" id="s-console">
+      <div class="step-head"><span class="dot">3</span>Skapa kopplingen i Google Home Developer Console (cirka 5 minuter)</div>
+      <div class="step-body" id="s-console-body"></div>
+    </div>
+
+    <div class="step" id="s-link">
+      <div class="step-head"><span class="dot">4</span>Aktivera och länka i Google Home-appen</div>
+      <div class="step-body">
+        <p>Välj vad som ska synas nedan och tryck <strong>Spara och synka</strong>. Första gången behöver Home Assistant startas om.</p>
+        <p>Sedan, i Google Home-appen: <strong>Enheter → + Lägg till → Fungerar med Google Home</strong>, välj <code id="test-name">[test] …</code> och logga in med ditt Home Assistant-konto.</p>
+      </div>
+    </div>
+    <div class="msg" id="setup-msg"></div>
+  </section>
+
+  <section class="card" id="entities-card">
+    <h2>Det här syns i Google Home</h2>
+    <h3>Domäner</h3>
+    <p class="muted">Allt i en ikryssad domän delas, utom det du bockar ur nedan.</p>
+    <div class="chips" id="domains"></div>
+
+    <h3>Entiteter</h3>
+    <div class="row">
+      <input type="text" id="search" placeholder="Sök namn, entitet eller rum">
+      <label><input type="checkbox" id="only-exposed"> Visa bara delade</label>
+    </div>
+    <table>
+      <thead><tr><th style="width:40px">Delas</th><th>Entitet</th><th>Namn i Google</th><th>Alias (komma)</th><th>Rum</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="muted" id="count"></p>
+
+    <details>
+      <summary>Fler inställningar</summary>
+      <div class="row"><label><input type="checkbox" id="report-state"> Rapportera ändringar direkt till Google (rekommenderas)</label></div>
+      <div class="row"><label for="pin" style="min-width:220px">PIN för lås och garageportar</label><input type="password" id="pin" placeholder="Tomt = de kan inte öppnas via Google"></div>
+    </details>
+
+    <div class="sticky">
+      <button class="primary" id="btn-apply">Spara och synka</button>
+      <span class="muted" id="dirty"></span>
+    </div>
+    <div class="msg" id="apply-msg"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let status = null;
+let allEntities = [];
+let settings = { domains: [], entities: {}, report_state: true, secure_devices_pin: "" };
+
+async function api(path, opts = {}) {
+  const res = await fetch("api/" + path, {
+    method: opts.body ? "POST" : (opts.method || "GET"),
+    headers: { "Content-Type": "application/json" },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Fel ${res.status}`);
+  return data;
+}
+
+function show(el, text, kind) {
+  el.textContent = text;
+  el.className = "msg show " + kind;
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function copyable(value) {
+  return `<code>${esc(value)}</code><button class="copy" data-copy="${esc(value)}">Kopiera</button>`;
+}
+
+document.addEventListener("click", (e) => {
+  const v = e.target.dataset && e.target.dataset.copy;
+  if (v !== undefined) {
+    navigator.clipboard.writeText(v).then(() => { e.target.textContent = "Kopierat"; setTimeout(() => (e.target.textContent = "Kopiera"), 1200); });
+  }
+});
+
+function markDone(stepId, done) {
+  $(stepId).querySelector(".dot").classList.toggle("done", !!done);
+}
+
+function renderSetup() {
+  const url = status.external_url;
+  const urlOk = url.startsWith("https://");
+  $("s-url-body").innerHTML = urlOk
+    ? `<p>Google når Home Assistant på ${copyable(url)}. Kontrollera att adressen öppnas från mobilen med wifi avstängt.</p>`
+    : `<p>Ingen extern HTTPS-adress är inställd. Gå till <strong>Inställningar → System → Nätverk</strong> och fyll i din DuckDNS-adress under <em>Internet</em>, t.ex. <code>https://namn.duckdns.org:8123</code>. Ladda sedan om den här sidan.</p>`;
+  markDone("s-url", urlOk);
+
+  const keyDone = status.has_key && status.project_id;
+  $("google-done").hidden = !keyDone;
+  $("done-project").textContent = status.project_id;
+  $("oauth-missing").hidden = status.oauth_configured;
+  $("btn-login").disabled = !status.oauth_configured;
+  $("google-signin").hidden = false;
+  if (keyDone) $("google-signin").querySelector("p").textContent = "Vill du byta projekt eller skapa en ny nyckel kan du logga in igen.";
+  markDone("s-google", keyDone);
+
+  const pid = status.project_id || "DITT_PROJEKT_ID";
+  const base = url || "https://DIN-ADRESS";
+  $("s-console-body").innerHTML = `
+    <ol class="steps">
+      <li>Öppna <a href="https://console.home.google.com/projects" target="_blank" rel="noopener">Google Home Developer Console</a>, välj <strong>Create a Project</strong> och koppla det till Google Cloud-projektet <code>${esc(pid)}</code> (välj det i listan om du får frågan).</li>
+      <li>Välj <strong>Add a Cloud-to-Cloud integration</strong> → <strong>Next: Develop</strong> → <strong>Next: Setup</strong>. Kryssa i enhetstyperna och ladda upp valfri ikon på 144 × 144 pixlar.</li>
+      <li>Under <strong>Account Linking</strong>, fyll i:
+        <table>
+          <tr><td>OAuth Client ID</td><td>${copyable("https://oauth-redirect.googleusercontent.com/r/" + pid)}</td></tr>
+          <tr><td>Client Secret</td><td>${copyable("homeassistant")}</td></tr>
+          <tr><td>Authorization URL</td><td>${copyable(base + "/auth/authorize")}</td></tr>
+          <tr><td>Token URL</td><td>${copyable(base + "/auth/token")}</td></tr>
+          <tr><td>Cloud fulfillment URL</td><td>${copyable(base + "/api/google_assistant")}</td></tr>
+          <tr><td>Scopes</td><td>${copyable("email")} och ${copyable("name")}</td></tr>
+        </table>
+      </li>
+      <li>Lämna Local fulfillment, App Flip och rutan om HTTP basic auth tomma. Välj <strong>Save</strong>. Projektet står som Draft, det är rätt.</li>
+    </ol>`;
+  $("test-name").textContent = "[test] " + (status.project_id ? "ditt projektnamn" : "…");
+  markDone("s-link", status.ga_loaded);
+
+  const ready = urlOk && keyDone && status.ga_loaded;
+  $("headline").textContent = ready
+    ? `Aktiv. Projekt ${status.project_id}.`
+    : "Gör klart stegen nedan en gång. Därefter hanterar du allt i listan längre ner.";
+}
+
+function exposedByDomain(e) { return settings.domains.includes(e.domain); }
+function setting(id) { return settings.entities[id] || {}; }
+function isExposed(e) {
+  const s = setting(e.entity_id);
+  return s.expose === true || (s.expose !== false && exposedByDomain(e));
+}
+
+function renderDomains() {
+  const present = new Set(allEntities.map((e) => e.domain));
+  const counts = {};
+  allEntities.forEach((e) => (counts[e.domain] = (counts[e.domain] || 0) + 1));
+  $("domains").innerHTML = status.supported_domains
+    .filter((d) => present.has(d) || settings.domains.includes(d))
+    .map((d) => `<label class="chip ${settings.domains.includes(d) ? "on" : ""}"><input type="checkbox" data-domain="${d}" ${settings.domains.includes(d) ? "checked" : ""}>${d} <span class="muted">${counts[d] || 0}</span></label>`)
+    .join("");
+}
+
+function renderRows() {
+  const q = $("search").value.trim().toLowerCase();
+  const onlyExposed = $("only-exposed").checked;
+  let shown = 0, exposed = 0;
+  const html = [];
+  for (const e of allEntities) {
+    const on = isExposed(e);
+    if (on) exposed++;
+    if (onlyExposed && !on) continue;
+    if (q && !(`${e.name} ${e.entity_id} ${e.area}`.toLowerCase().includes(q))) continue;
+    shown++;
+    const s = setting(e.entity_id);
+    const override = s.expose === true || s.expose === false;
+    html.push(`<tr data-id="${esc(e.entity_id)}">
+      <td><input type="checkbox" data-f="expose" ${on ? "checked" : ""}></td>
+      <td>${esc(e.name)}<br><span class="domain">${esc(e.entity_id)}</span>${override ? ' <span class="override">eget val</span>' : ""}</td>
+      <td><input type="text" data-f="name" value="${esc(s.name)}" placeholder="${esc(e.name)}"></td>
+      <td><input type="text" data-f="aliases" value="${esc((s.aliases || []).join(", "))}"></td>
+      <td><input type="text" data-f="room" value="${esc(s.room)}" placeholder="${esc(e.area)}"></td>
+    </tr>`);
+  }
+  $("rows").innerHTML = html.join("") || `<tr><td colspan="5" class="muted">Inga entiteter matchar.</td></tr>`;
+  $("count").textContent = `${exposed} av ${allEntities.length} entiteter delas med Google.`;
+}
+
+function setDirty() { $("dirty").textContent = "Osparade ändringar"; }
+
+$("domains").addEventListener("change", (e) => {
+  const d = e.target.dataset.domain;
+  if (!d) return;
+  settings.domains = e.target.checked ? [...new Set([...settings.domains, d])] : settings.domains.filter((x) => x !== d);
+  renderDomains(); renderRows(); setDirty();
+});
+
+$("rows").addEventListener("change", (e) => {
+  const tr = e.target.closest("tr");
+  const f = e.target.dataset.f;
+  if (!tr || !f) return;
+  const id = tr.dataset.id;
+  const entity = allEntities.find((x) => x.entity_id === id);
+  const s = { ...setting(id) };
+  if (f === "expose") {
+    // Store an override only when it differs from what the domain says.
+    s.expose = e.target.checked === exposedByDomain(entity) ? null : e.target.checked;
+  } else if (f === "aliases") {
+    s.aliases = e.target.value.split(",").map((a) => a.trim()).filter(Boolean);
+  } else {
+    s[f] = e.target.value.trim();
+  }
+  settings.entities[id] = s;
+  if (f === "expose") renderRows();
+  setDirty();
+});
+
+$("search").addEventListener("input", renderRows);
+$("only-exposed").addEventListener("change", renderRows);
+
+$("btn-login").addEventListener("click", async () => {
+  try {
+    const { url } = await api("google/login", { body: {} });
+    window.open(url, "_blank", "noopener");
+    $("paste-box").hidden = false;
+  } catch (err) { show($("setup-msg"), err.message, "err"); }
+});
+
+$("btn-finish").addEventListener("click", async () => {
+  $("btn-finish").disabled = true;
+  try {
+    const res = await api("google/finish", { body: { redirect: $("redirect").value } });
+    $("google-email").textContent = res.email;
+    $("project-select").innerHTML = res.projects.map((p) => `<option value="${esc(p.id)}" ${p.id === status.project_id ? "selected" : ""}>${esc(p.name)} (${esc(p.id)})</option>`).join("");
+    $("google-signin").hidden = true;
+    $("google-project").hidden = false;
+    if (!res.projects.length) show($("setup-msg"), "Kontot har inga Google Cloud-projekt. Skapa ett i Google Cloud Console och logga in igen.", "warn");
+  } catch (err) { show($("setup-msg"), err.message, "err"); }
+  $("btn-finish").disabled = false;
+});
+
+$("btn-setup").addEventListener("click", async () => {
+  const project_id = $("project-select").value;
+  $("btn-setup").disabled = true;
+  show($("setup-msg"), "Aktiverar API:er och skapar nyckel. Det kan ta upp till en minut…", "warn");
+  try {
+    await api("google/setup", { body: { project_id } });
+    show($("setup-msg"), "Projektet är förberett. Gör steg 3 i Google Home Developer Console.", "ok");
+    $("google-project").hidden = true;
+    await load();
+  } catch (err) { show($("setup-msg"), err.message, "err"); }
+  $("btn-setup").disabled = false;
+});
+
+$("btn-upload").addEventListener("click", async () => {
+  const file = $("key-file").files[0];
+  if (!file) return;
+  try {
+    const key = JSON.parse(await file.text());
+    await api("key", { body: { key } });
+    show($("setup-msg"), "Nyckeln är sparad.", "ok");
+    await load();
+  } catch (err) { show($("setup-msg"), err.message, "err"); }
+});
+
+$("btn-apply").addEventListener("click", async () => {
+  $("btn-apply").disabled = true;
+  try {
+    settings.report_state = $("report-state").checked;
+    settings.secure_devices_pin = $("pin").value;
+    await api("settings", { body: settings });
+    $("dirty").textContent = "";
+    const res = await api("apply", { body: {} });
+    if (res.restart_required) {
+      $("apply-msg").innerHTML = "";
+      show($("apply-msg"), "Sparat. Home Assistant behöver startas om för att läsa in Google-kopplingen. ", "warn");
+      const b = document.createElement("button");
+      b.textContent = "Starta om nu";
+      b.onclick = async () => { b.disabled = true; await api("restart", { body: {} }).catch(() => {}); show($("apply-msg"), "Startar om. Ladda om sidan om en minut.", "ok"); };
+      $("apply-msg").appendChild(b);
+    } else if (res.synced) {
+      show($("apply-msg"), "Sparat och synkat med Google.", "ok");
+    } else {
+      show($("apply-msg"), "Sparat. Synken till Google fungerar när du har länkat i Google Home-appen (steg 4).", "warn");
+    }
+  } catch (err) { show($("apply-msg"), err.message, "err"); }
+  $("btn-apply").disabled = false;
+});
+
+async function load() {
+  try {
+    status = await api("status");
+    settings = JSON.parse(JSON.stringify(status.settings));
+    $("report-state").checked = settings.report_state;
+    $("pin").value = settings.secure_devices_pin || "";
+    renderSetup();
+    allEntities = (await api("entities")).entities;
+    renderDomains();
+    renderRows();
+  } catch (err) {
+    $("headline").textContent = "Kunde inte läsa från Home Assistant: " + err.message;
+  }
+}
+
+load();
+</script>
+</body>
+</html>

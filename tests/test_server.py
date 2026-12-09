@@ -1,0 +1,99 @@
+import json
+
+import pytest
+from aiohttp import web
+
+from app import ha as ha_mod
+from app import server
+from app import state as st
+
+
+@pytest.fixture
+async def fake_ha(aiohttp_server):
+    calls = []
+    components = {"list": ["http"]}
+
+    async def config(request):
+        return web.json_response({"external_url": "https://x.duckdns.org:8123/", "components": components["list"]})
+
+    async def states(request):
+        return web.json_response([
+            {"entity_id": "light.kok", "attributes": {"friendly_name": "Köket"}},
+            {"entity_id": "zone.home", "attributes": {}},
+            {"entity_id": "switch.kaffe", "attributes": {"friendly_name": "Kaffe"}},
+        ])
+
+    async def template(request):
+        return web.Response(text=json.dumps({"light.kok": "Kök"}))
+
+    async def check(request):
+        return web.json_response({"result": "valid", "errors": None})
+
+    async def service(request):
+        calls.append(f"{request.match_info['d']}.{request.match_info['s']}")
+        return web.json_response([])
+
+    app = web.Application()
+    app.router.add_get("/api/config", config)
+    app.router.add_get("/api/states", states)
+    app.router.add_post("/api/template", template)
+    app.router.add_post("/api/config/core/check_config", check)
+    app.router.add_post("/api/services/{d}/{s}", service)
+    srv = await aiohttp_server(app)
+    return srv, calls, components
+
+
+@pytest.fixture
+async def client(aiohttp_client, fake_ha, tmp_path, monkeypatch):
+    srv, calls, components = fake_ha
+    monkeypatch.setattr(ha_mod, "CORE_API", str(srv.make_url("/api")))
+    monkeypatch.setattr(server, "CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setattr(server, "ALLOW_ANY_CLIENT", True)
+    monkeypatch.setattr(st, "DATA_DIR", str(tmp_path / "data"))
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "configuration.yaml").write_text("default_config:\n")
+    c = await aiohttp_client(server.make_app())
+    c.calls, c.components, c.config_dir = calls, components, tmp_path / "config"
+    return c
+
+
+async def test_status_and_entities(client):
+    status = await (await client.get("/api/status")).json()
+    assert status["external_url"] == "https://x.duckdns.org:8123"
+    assert status["has_key"] is False
+    assert status["oauth_configured"] is False
+    ents = (await (await client.get("/api/entities")).json())["entities"]
+    assert [e["entity_id"] for e in ents] == ["light.kok", "switch.kaffe"]
+    assert ents[0]["area"] == "Kök"
+
+
+async def test_login_without_oauth_client_is_explained(client):
+    resp = await client.post("/api/google/login", json={})
+    assert resp.status == 400
+    assert "OAuth" in (await resp.json())["error"]
+
+
+async def test_full_apply_flow(client):
+    resp = await client.post("/api/apply", json={})
+    assert resp.status == 400  # no project yet
+
+    key = {"project_id": "proj-1", "client_email": "sa@proj-1.iam.gserviceaccount.com", "private_key": "k"}
+    assert (await (await client.post("/api/key", json={"key": key})).json())["project_id"] == "proj-1"
+
+    await client.post("/api/settings", json={"domains": ["light"], "entities": {"switch.kaffe": {"expose": True, "aliases": ["Kaffet"]}}})
+    res = await (await client.post("/api/apply", json={})).json()
+    assert res == {"ok": True, "restart_required": True}
+    assert "google_assistant: !include google_home_sync/google_assistant.yaml" in (client.config_dir / "configuration.yaml").read_text()
+    written = (client.config_dir / "google_home_sync" / "google_assistant.yaml").read_text()
+    assert "project_id: proj-1" in written and "Kaffet" in written
+
+    # After the restart Home Assistant has loaded google_assistant: apply reloads and syncs.
+    client.components["list"].append("google_assistant")
+    res = await (await client.post("/api/apply", json={})).json()
+    assert res == {"ok": True, "restart_required": False, "synced": True}
+    assert client.calls == ["google_assistant.reload", "google_assistant.request_sync"]
+
+
+async def test_only_ingress_allowed(client, monkeypatch):
+    monkeypatch.setattr(server, "ALLOW_ANY_CLIENT", False)
+    assert (await client.get("/api/status")).status == 403

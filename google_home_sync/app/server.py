@@ -1,0 +1,234 @@
+"""Web server behind Home Assistant ingress: setup wizard and entity picker."""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+
+import aiohttp
+from aiohttp import web
+
+from . import config_writer as cw
+from . import google_api as g
+from . import state as st
+from .ha import HAError, HomeAssistant
+
+LOG = logging.getLogger("google_home_sync")
+CONFIG_DIR = os.environ.get("HA_CONFIG_DIR", "/homeassistant_config")
+STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+INGRESS_IP = "172.30.32.2"
+ALLOW_ANY_CLIENT = os.environ.get("ALLOW_ANY_CLIENT") == "1"
+LOGIN_TTL = 15 * 60
+
+
+def _error(message: str, status: int = 400) -> web.Response:
+    return web.json_response({"error": message}, status=status)
+
+
+@web.middleware
+async def ingress_only(request: web.Request, handler):
+    # Only Home Assistant's ingress proxy may reach the app; it already checked who is signed in.
+    if not ALLOW_ANY_CLIENT and request.remote != INGRESS_IP:
+        return web.Response(status=403, text="Open the app from the Home Assistant sidebar.")
+    try:
+        return await handler(request)
+    except (g.GoogleError, HAError, cw.ConfigConflict, ValueError) as err:
+        return _error(str(err))
+    except aiohttp.ClientError as err:
+        return _error(f"Nätverksfel: {err}", 502)
+
+
+def _oauth_client() -> tuple[str, str]:
+    opts = st.options()
+    return (opts.get("google_oauth_client_id") or "").strip(), (opts.get("google_oauth_client_secret") or "").strip()
+
+
+async def index(request: web.Request) -> web.FileResponse:
+    return web.FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+
+async def status(request: web.Request) -> web.Response:
+    app = request.app
+    s = st.load()
+    ha: HomeAssistant = app["ha"]
+    client_id, _ = _oauth_client()
+    try:
+        cfg = await ha.config()
+        external_url = (cfg.get("external_url") or "").rstrip("/")
+        ga_loaded = "google_assistant" in cfg.get("components", [])
+    except (HAError, aiohttp.ClientError):
+        external_url, ga_loaded = "", False
+    return web.json_response(
+        {
+            "external_url": external_url,
+            "project_id": s["project_id"],
+            "has_key": cw.has_service_account(CONFIG_DIR),
+            "google_email": s["google_email"],
+            "google_signed_in": bool(app.get("google_token")),
+            "oauth_configured": bool(client_id),
+            "ga_loaded": ga_loaded,
+            "settings": {k: s[k] for k in ("domains", "entities", "report_state", "secure_devices_pin")},
+            "supported_domains": cw.SUPPORTED_DOMAINS,
+        }
+    )
+
+
+async def google_login(request: web.Request) -> web.Response:
+    client_id, _ = _oauth_client()
+    if not client_id:
+        return _error("Google-inloggning är inte konfigurerad. Fyll i OAuth-klienten under appens Konfiguration.")
+    url, pending = g.new_login(client_id)
+    request.app["pending_login"] = pending
+    return web.json_response({"url": url})
+
+
+async def google_finish(request: web.Request) -> web.Response:
+    body = await request.json()
+    pending: g.PendingLogin | None = request.app.get("pending_login")
+    if not pending or time.time() - pending.created > LOGIN_TTL:
+        return _error("Inloggningen har gått ut. Börja om.")
+    code = g.parse_redirect(body.get("redirect", ""), pending.state)
+    client_id, client_secret = _oauth_client()
+    tokens = await g.exchange_code(request.app["http"], client_id, client_secret, code, pending.verifier)
+    request.app["pending_login"] = None
+    request.app["google_token"] = tokens["access_token"]
+    cloud = g.GoogleCloud(request.app["http"], tokens["access_token"])
+    email = await cloud.email()
+    s = st.load()
+    s["google_email"] = email
+    st.save(s)
+    return web.json_response({"email": email, "projects": await cloud.list_projects()})
+
+
+async def google_projects(request: web.Request) -> web.Response:
+    token = request.app.get("google_token")
+    if not token:
+        return _error("Logga in med Google först.")
+    cloud = g.GoogleCloud(request.app["http"], token)
+    return web.json_response({"projects": await cloud.list_projects()})
+
+
+async def google_setup(request: web.Request) -> web.Response:
+    token = request.app.get("google_token")
+    if not token:
+        return _error("Logga in med Google först.")
+    project_id = ((await request.json()).get("project_id") or "").strip()
+    if not project_id:
+        return _error("Välj ett projekt.")
+    key = await g.GoogleCloud(request.app["http"], token).setup_project(project_id)
+    cw.write_service_account(CONFIG_DIR, key)
+    s = st.load()
+    s["project_id"] = project_id
+    st.save(s)
+    return web.json_response({"ok": True, "client_email": key.get("client_email")})
+
+
+async def upload_key(request: web.Request) -> web.Response:
+    """Fallback without Google sign-in: the user uploads a service account key themselves."""
+    body = await request.json()
+    key = body.get("key")
+    if not isinstance(key, dict):
+        return _error("Filen är ingen giltig JSON-nyckel.")
+    cw.write_service_account(CONFIG_DIR, key)
+    s = st.load()
+    s["project_id"] = (body.get("project_id") or key.get("project_id") or s["project_id"]).strip()
+    st.save(s)
+    return web.json_response({"ok": True, "project_id": s["project_id"]})
+
+
+async def entities(request: web.Request) -> web.Response:
+    return web.json_response({"entities": await request.app["ha"].entities()})
+
+
+async def save_settings(request: web.Request) -> web.Response:
+    body = await request.json()
+    s = st.load()
+    if "domains" in body:
+        s["domains"] = [d for d in body["domains"] if d in cw.SUPPORTED_DOMAINS]
+    if "entities" in body:
+        cleaned = {}
+        for entity_id, data in (body["entities"] or {}).items():
+            setting = cw.EntitySetting.from_dict(data or {})
+            if not setting.is_empty():
+                cleaned[entity_id] = {
+                    "expose": setting.expose,
+                    "name": setting.name,
+                    "aliases": setting.aliases,
+                    "room": setting.room,
+                }
+        s["entities"] = cleaned
+    if "report_state" in body:
+        s["report_state"] = bool(body["report_state"])
+    if "secure_devices_pin" in body:
+        s["secure_devices_pin"] = str(body["secure_devices_pin"] or "").strip()
+    st.save(s)
+    return web.json_response({"ok": True})
+
+
+async def apply(request: web.Request) -> web.Response:
+    """Write the YAML, load it into Home Assistant and ask Google to sync."""
+    ha: HomeAssistant = request.app["ha"]
+    s = st.load()
+    if not s["project_id"]:
+        return _error("Inget Google-projekt valt än.")
+    if not cw.has_service_account(CONFIG_DIR):
+        return _error("Nyckeln till Google-projektet saknas. Gör klart inloggningssteget först.")
+    config = cw.build_config(s["project_id"], s["domains"], s["entities"], s["report_state"], s["secure_devices_pin"])
+    cw.write_config(CONFIG_DIR, config)
+    include_added = cw.ensure_include(CONFIG_DIR)
+
+    check = await ha.check_config()
+    if (check or {}).get("result") != "valid":
+        return _error(f"Home Assistant godkände inte konfigurationen: {(check or {}).get('errors')}")
+
+    if include_added or not await ha.ga_loaded():
+        return web.json_response({"ok": True, "restart_required": True})
+
+    await ha.call_service("google_assistant", "reload")
+    synced = True
+    try:
+        await ha.call_service("google_assistant", "request_sync")
+    except HAError as err:
+        # Fails until the Google Home app has been linked once; the YAML is still applied.
+        LOG.info("request_sync failed: %s", err)
+        synced = False
+    return web.json_response({"ok": True, "restart_required": False, "synced": synced})
+
+
+async def restart(request: web.Request) -> web.Response:
+    await request.app["ha"].call_service("homeassistant", "restart")
+    return web.json_response({"ok": True})
+
+
+async def _startup(app: web.Application) -> None:
+    app["http"] = aiohttp.ClientSession()
+    app["ha"] = HomeAssistant(app["http"])
+
+
+async def _cleanup(app: web.Application) -> None:
+    await app["http"].close()
+
+
+def make_app() -> web.Application:
+    app = web.Application(middlewares=[ingress_only])
+    app.on_startup.append(_startup)
+    app.on_cleanup.append(_cleanup)
+    app.router.add_get("/", index)
+    app.router.add_get("/api/status", status)
+    app.router.add_post("/api/google/login", google_login)
+    app.router.add_post("/api/google/finish", google_finish)
+    app.router.add_get("/api/google/projects", google_projects)
+    app.router.add_post("/api/google/setup", google_setup)
+    app.router.add_post("/api/key", upload_key)
+    app.router.add_get("/api/entities", entities)
+    app.router.add_post("/api/settings", save_settings)
+    app.router.add_post("/api/apply", apply)
+    app.router.add_post("/api/restart", restart)
+    app.router.add_static("/static", STATIC_DIR)
+    return app
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    web.run_app(make_app(), port=int(os.environ.get("PORT", "8099")))
