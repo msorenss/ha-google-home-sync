@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+
+- Fix: the app wrote its files to the wrong folder, so Home Assistant never loaded the Google configuration.
+- The Google key is kept in the app's storage too and restored if needed.
+
 ## 0.1.4
 
 - Sign-in continues even if Google will not list your projects; type the project ID instead.

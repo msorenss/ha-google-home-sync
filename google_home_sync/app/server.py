@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -16,7 +17,8 @@ from . import state as st
 from .ha import HAError, HomeAssistant
 
 LOG = logging.getLogger("google_home_sync")
-CONFIG_DIR = os.environ.get("HA_CONFIG_DIR", "/homeassistant_config")
+# The Supervisor mounts Home Assistant's config folder at /homeassistant (map type homeassistant_config).
+CONFIG_DIR = os.environ.get("HA_CONFIG_DIR", "/homeassistant")
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 INGRESS_IP = "172.30.32.2"
 ALLOW_ANY_CLIENT = os.environ.get("ALLOW_ANY_CLIENT") == "1"
@@ -40,6 +42,28 @@ async def ingress_only(request: web.Request, handler):
     except aiohttp.ClientError as err:
         LOG.warning("%s %s network error: %s", request.method, request.path, err)
         return _error(f"Nätverksfel: {err}", 502)
+
+
+def _store_key(key: dict) -> None:
+    """Save the key in Home Assistant's config folder, and a copy in /data for restoring it."""
+    cw.write_service_account(CONFIG_DIR, key)
+    cw.write_service_account(st.DATA_DIR, key)
+
+
+def _has_key() -> bool:
+    """True if Home Assistant has the key; restores it from the app's own copy if needed."""
+    if cw.has_service_account(CONFIG_DIR):
+        return True
+    backup = os.path.join(st.DATA_DIR, cw.SUBDIR, cw.KEY_NAME)
+    if os.path.isfile(backup) and _config_dir_ok():
+        with open(backup, encoding="utf-8") as fh:
+            cw.write_service_account(CONFIG_DIR, json.load(fh))
+        return True
+    return False
+
+
+def _config_dir_ok() -> bool:
+    return os.path.isfile(os.path.join(CONFIG_DIR, "configuration.yaml"))
 
 
 def _oauth_client() -> tuple[str, str]:
@@ -66,7 +90,8 @@ async def status(request: web.Request) -> web.Response:
         {
             "external_url": external_url,
             "project_id": s["project_id"],
-            "has_key": cw.has_service_account(CONFIG_DIR),
+            "has_key": _has_key(),
+            "config_dir_ok": _config_dir_ok(),
             "google_email": s["google_email"],
             "google_signed_in": bool(app["rt"].get("google_token")),
             "oauth_configured": bool(client_id),
@@ -139,7 +164,7 @@ async def google_setup(request: web.Request) -> web.Response:
     if not project_id:
         return _error("Välj ett projekt.")
     key = await g.GoogleCloud(request.app["http"], token).setup_project(project_id)
-    cw.write_service_account(CONFIG_DIR, key)
+    _store_key(key)
     s = st.load()
     s["project_id"] = project_id
     st.save(s)
@@ -152,7 +177,7 @@ async def upload_key(request: web.Request) -> web.Response:
     key = body.get("key")
     if not isinstance(key, dict):
         return _error("Filen är ingen giltig JSON-nyckel.")
-    cw.write_service_account(CONFIG_DIR, key)
+    _store_key(key)
     s = st.load()
     s["project_id"] = (body.get("project_id") or key.get("project_id") or s["project_id"]).strip()
     st.save(s)
@@ -194,7 +219,9 @@ async def apply(request: web.Request) -> web.Response:
     s = st.load()
     if not s["project_id"]:
         return _error("Inget Google-projekt valt än.")
-    if not cw.has_service_account(CONFIG_DIR):
+    if not _config_dir_ok():
+        return _error(f"Hittar inte Home Assistants configuration.yaml i {CONFIG_DIR}. Installera om appen och försök igen.")
+    if not _has_key():
         return _error("Nyckeln till Google-projektet saknas. Gör klart inloggningssteget först.")
     config = cw.build_config(s["project_id"], s["domains"], s["entities"], s["report_state"], s["secure_devices_pin"])
     cw.write_config(CONFIG_DIR, config)

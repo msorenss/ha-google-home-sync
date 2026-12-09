@@ -219,6 +219,7 @@ function renderSetup() {
   $("test-name").textContent = "[test] " + (status.project_id ? "ditt projektnamn" : "…");
   markDone("s-link", status.ga_loaded);
 
+  if (!status.config_dir_ok) show($("setup-msg"), "Appen hittar inte Home Assistants configuration.yaml. Uppdatera eller installera om appen.", "err");
   const ready = urlOk && keyDone && status.ga_loaded;
   $("headline").textContent = ready
     ? `Aktiv. Projekt ${status.project_id}.`

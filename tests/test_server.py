@@ -127,3 +127,21 @@ async def test_finish_matches_any_recent_login_by_state(client, monkeypatch):
     body = await resp.json()
     assert seen["code"] == "c1"  # the older login was still accepted
     assert "en gång" in body["error"]
+
+
+async def test_key_is_restored_from_app_copy(client):
+    key = {"project_id": "p", "client_email": "sa@p", "private_key": "k"}
+    await client.post("/api/key", json={"key": key})
+    (client.config_dir / "google_home_sync" / "service_account.json").unlink()
+    status = await (await client.get("/api/status")).json()
+    assert status["has_key"] is True
+    assert (client.config_dir / "google_home_sync" / "service_account.json").exists()
+
+
+async def test_apply_refuses_without_configuration_yaml(client):
+    await client.post("/api/key", json={"key": {"project_id": "p", "client_email": "a", "private_key": "k"}})
+    (client.config_dir / "configuration.yaml").unlink()
+    resp = await client.post("/api/apply", json={})
+    assert resp.status == 400
+    assert "configuration.yaml" in (await resp.json())["error"]
+    assert not (client.config_dir / "configuration.yaml").exists()
