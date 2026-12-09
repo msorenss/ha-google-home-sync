@@ -8,8 +8,6 @@ a simple page to pick which domains and entities Google sees.
 
 1. In Home Assistant: **Settings → Apps → App store → ⋮ → Repositories**, add
    `https://github.com/msorenss/ha-google-home-sync`.
-   (While this repository is private, copy the `google_home_sync` folder to `/addons` on your
-   Home Assistant instead, with the Samba share app, and reload the app store.)
 2. Install **Google Home Sync**, start it and open it from the sidebar.
 
 See [DOCS.md](google_home_sync/DOCS.md) for the full setup.
