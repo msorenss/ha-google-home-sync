@@ -10,6 +10,7 @@ import aiohttp
 from .config_writer import SUPPORTED_DOMAINS
 
 CORE_API = os.environ.get("HA_API_URL", "http://supervisor/core/api")
+CORE_WS = os.environ.get("HA_WS_URL", "ws://supervisor/core/websocket")
 
 # One template call gives every supported entity with its area, instead of a websocket session.
 _AREAS_TEMPLATE = (
@@ -30,6 +31,7 @@ class HomeAssistant:
     def __init__(self, session: aiohttp.ClientSession, token: str | None = None):
         self._session = session
         token = token or os.environ.get("SUPERVISOR_TOKEN", "")
+        self._token = token
         self._headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
     async def _request(self, method: str, path: str, payload=None):
@@ -53,6 +55,47 @@ class HomeAssistant:
         cfg = await self.config()
         return (cfg.get("external_url") or "").rstrip("/")
 
+    async def ws_commands(self, commands: list[dict]) -> list:
+        """Run websocket commands on one connection; returns each result (None if it failed)."""
+        results: list = []
+        async with self._session.ws_connect(CORE_WS) as ws:
+            msg = await ws.receive_json()
+            if msg.get("type") == "auth_required":
+                await ws.send_json({"type": "auth", "access_token": self._token})
+                msg = await ws.receive_json()
+            if msg.get("type") != "auth_ok":
+                raise HAError("Websocket-inloggningen mot Home Assistant misslyckades.")
+            for i, command in enumerate(commands, start=1):
+                await ws.send_json({"id": i, **command})
+                while True:
+                    reply = await ws.receive_json()
+                    if reply.get("id") == i and reply.get("type") == "result":
+                        results.append(reply.get("result") if reply.get("success") else None)
+                        break
+        return results
+
+    async def assist_info(self, entity_ids: list[str]) -> tuple[dict, dict]:
+        """Aliases from the entity registry and which entities are exposed to Assist (Voice PE)."""
+        try:
+            entries, exposed = await self.ws_commands(
+                [
+                    {"type": "config/entity_registry/get_entries", "entity_ids": entity_ids},
+                    {"type": "homeassistant/expose_entity/list"},
+                ]
+            )
+        except (HAError, aiohttp.ClientError, ValueError, TypeError):
+            return {}, {}
+        aliases = {}
+        for entity_id, entry in (entries or {}).items():
+            names = [a for a in (entry or {}).get("aliases") or [] if isinstance(a, str) and a.strip()]
+            if names:
+                aliases[entity_id] = sorted(names)
+        assist = {
+            entity_id: bool(flags.get("conversation"))
+            for entity_id, flags in ((exposed or {}).get("exposed_entities") or {}).items()
+        }
+        return aliases, assist
+
     async def entities(self) -> list[dict]:
         states = await self._request("GET", "/states")
         try:
@@ -74,6 +117,10 @@ class HomeAssistant:
                     "area": areas.get(entity_id, ""),
                 }
             )
+        aliases, assist = await self.assist_info([e["entity_id"] for e in result])
+        for e in result:
+            e["ha_aliases"] = aliases.get(e["entity_id"], [])
+            e["assist"] = assist.get(e["entity_id"], False)
         return sorted(result, key=lambda e: (e["domain"], e["name"].lower()))
 
     async def check_config(self) -> dict:

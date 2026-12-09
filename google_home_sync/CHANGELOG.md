@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- Sidebar icon fixed (mdi:google-home does not exist), plus an icon and logo in the app store.
+- Aliases set in Home Assistant, the ones Assist and Voice PE use, are sent to Google too.
+- "Same selection as Assist" button and an Assist marker in the entity list.
+
 ## 0.1.6
 
 - Rewritten documentation based on the first real install: APIs to enable, Desktop OAuth client, icon file name, troubleshooting.

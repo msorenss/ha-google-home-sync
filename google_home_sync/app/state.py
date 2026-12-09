@@ -16,6 +16,7 @@ DEFAULTS = {
     "report_state": True,
     "secure_devices_pin": "",
     "google_email": "",
+    "use_ha_aliases": True,
 }
 
 

@@ -9,6 +9,6 @@ WORKDIR /
 CMD ["/command/with-contenv", "python3", "-m", "app.server"]
 
 LABEL \
-  io.hass.version="0.1.6" \
+  io.hass.version="0.2.0" \
   io.hass.type="app" \
   io.hass.arch="aarch64|amd64"

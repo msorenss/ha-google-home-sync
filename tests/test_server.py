@@ -33,7 +33,25 @@ async def fake_ha(aiohttp_server):
         calls.append(f"{request.match_info['d']}.{request.match_info['s']}")
         return web.json_response([])
 
+    async def websocket(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.send_json({"type": "auth_required"})
+        auth = await ws.receive_json()
+        await ws.send_json({"type": "auth_ok" if auth.get("access_token") == "tok" else "auth_invalid"})
+        async for msg in ws:
+            cmd = msg.json()
+            if cmd["type"] == "config/entity_registry/get_entries":
+                result = {eid: {"aliases": ["Taklampan"] if eid == "light.kok" else []} for eid in cmd["entity_ids"]}
+            elif cmd["type"] == "homeassistant/expose_entity/list":
+                result = {"exposed_entities": {"light.kok": {"conversation": True}, "switch.kaffe": {"conversation": False}}}
+            else:
+                result = None
+            await ws.send_json({"id": cmd["id"], "type": "result", "success": result is not None, "result": result})
+        return ws
+
     app = web.Application()
+    app.router.add_get("/api/websocket", websocket)
     app.router.add_get("/api/config", config)
     app.router.add_get("/api/states", states)
     app.router.add_post("/api/template", template)
@@ -47,6 +65,8 @@ async def fake_ha(aiohttp_server):
 async def client(aiohttp_client, fake_ha, tmp_path, monkeypatch):
     srv, calls, components = fake_ha
     monkeypatch.setattr(ha_mod, "CORE_API", str(srv.make_url("/api")))
+    monkeypatch.setattr(ha_mod, "CORE_WS", str(srv.make_url("/api/websocket")))
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "tok")
     monkeypatch.setattr(server, "CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setattr(server, "ALLOW_ANY_CLIENT", True)
     monkeypatch.setattr(st, "DATA_DIR", str(tmp_path / "data"))
@@ -65,6 +85,8 @@ async def test_status_and_entities(client):
     ents = (await (await client.get("/api/entities")).json())["entities"]
     assert [e["entity_id"] for e in ents] == ["light.kok", "switch.kaffe"]
     assert ents[0]["area"] == "Kök"
+    assert ents[0]["ha_aliases"] == ["Taklampan"] and ents[0]["assist"] is True
+    assert ents[1]["ha_aliases"] == [] and ents[1]["assist"] is False
 
 
 async def test_login_without_oauth_client_is_explained(client):
@@ -86,6 +108,7 @@ async def test_full_apply_flow(client):
     assert "google_assistant: !include google_home_sync/google_assistant.yaml" in (client.config_dir / "configuration.yaml").read_text()
     written = (client.config_dir / "google_home_sync" / "google_assistant.yaml").read_text()
     assert "project_id: proj-1" in written and "Kaffet" in written
+    assert "Taklampan" in written  # alias from Home Assistant, as Assist uses it
 
     # After the restart Home Assistant has loaded google_assistant: apply reloads and syncs.
     client.components["list"].append("google_assistant")

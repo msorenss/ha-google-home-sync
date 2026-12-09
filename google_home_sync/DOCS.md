@@ -115,6 +115,19 @@ Attic lands in Attic. The room column in the app shows that area in grey; fill i
 different room in Google. Google uses the suggestion when a device is first added, so moving it in
 Home Assistant later does not move it in Google.
 
+## Assist and Home Assistant Voice Preview Edition
+
+Google Home and Assist (which Voice PE uses) run side by side without conflicts: a light can be
+switched by "Hey Google" and by Voice PE. The app keeps them consistent:
+
+- **Aliases**: aliases you set on an entity in Home Assistant (the ones Assist understands) are sent
+  to Google too. Turn it off under **More settings** if you want separate aliases.
+- **Same selection as Assist**: the button above the entity list picks exactly the entities that
+  are exposed to Assist (**Settings → Voice assistants → Expose**). Select **Save and sync** to use it.
+- Entities exposed to Assist are marked **Assist** in the list.
+
+The selection is copied when you press the button; it does not follow later changes in Assist automatically.
+
 ## Troubleshooting
 
 | What you see | Cause and fix |

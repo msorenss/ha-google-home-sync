@@ -76,3 +76,9 @@ def test_write_service_account_validates_and_restricts(tmp_path):
     path = cw.write_service_account(str(tmp_path), {"client_email": "a", "private_key": "k"})
     assert oct(os.stat(path).st_mode & 0o777) == "0o600"
     assert cw.has_service_account(str(tmp_path))
+
+
+def test_ha_aliases_are_merged_without_duplicates():
+    cfg = cw.build_config("p", ["light"], {"light.a": {"aliases": ["Lampan"]}}, ha_aliases={"light.a": ["Lampan", "Taket"], "light.b": ["Bordet"]})
+    assert cfg["entity_config"]["light.a"]["aliases"] == ["Lampan", "Taket"]
+    assert cfg["entity_config"]["light.b"] == {"aliases": ["Bordet"]}

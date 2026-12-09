@@ -120,6 +120,7 @@
     <div class="row">
       <input type="text" id="search" placeholder="Sök namn, entitet eller rum">
       <label><input type="checkbox" id="only-exposed"> Visa bara delade</label>
+      <button id="btn-assist" title="Dela exakt de entiteter som är exponerade för Assist och Voice PE">Samma urval som Assist</button>
     </div>
     <table>
       <thead><tr><th style="width:40px">Delas</th><th>Entitet</th><th>Namn i Google</th><th>Alias (komma)</th><th>Rum</th></tr></thead>
@@ -130,6 +131,7 @@
     <details>
       <summary>Fler inställningar</summary>
       <div class="row"><label><input type="checkbox" id="report-state"> Rapportera ändringar direkt till Google (rekommenderas)</label></div>
+      <div class="row"><label><input type="checkbox" id="use-ha-aliases"> Skicka med alias från Home Assistant, samma som Assist och Voice PE använder (rekommenderas)</label></div>
       <div class="row"><label for="pin" style="min-width:220px">PIN för lås och garageportar</label><input type="password" id="pin" placeholder="Tomt = de kan inte öppnas via Google"></div>
     </details>
 
@@ -260,9 +262,9 @@ function renderRows() {
     const override = s.expose === true || s.expose === false;
     html.push(`<tr data-id="${esc(e.entity_id)}">
       <td><input type="checkbox" data-f="expose" ${on ? "checked" : ""}></td>
-      <td>${esc(e.name)}<br><span class="domain">${esc(e.entity_id)}</span>${override ? ' <span class="override">eget val</span>' : ""}</td>
+      <td>${esc(e.name)}<br><span class="domain">${esc(e.entity_id)}</span>${e.assist ? ' <span class="override">Assist</span>' : ""}${override ? ' <span class="override">eget val</span>' : ""}</td>
       <td><input type="text" data-f="name" value="${esc(s.name)}" placeholder="${esc(e.name)}"></td>
-      <td><input type="text" data-f="aliases" value="${esc((s.aliases || []).join(", "))}"></td>
+      <td><input type="text" data-f="aliases" value="${esc((s.aliases || []).join(", "))}" placeholder="${settings.use_ha_aliases ? esc((e.ha_aliases || []).join(", ")) : ""}"></td>
       <td><input type="text" data-f="room" value="${esc(s.room)}" placeholder="${esc(e.area)}"></td>
     </tr>`);
   }
@@ -300,6 +302,20 @@ $("rows").addEventListener("change", (e) => {
 });
 
 $("search").addEventListener("input", renderRows);
+$("use-ha-aliases").addEventListener("change", () => { settings.use_ha_aliases = $("use-ha-aliases").checked; renderRows(); setDirty(); });
+$("btn-assist").addEventListener("click", () => {
+  const assist = allEntities.filter((e) => e.assist);
+  if (!assist.length) { show($("apply-msg"), "Hittade inga entiteter som är exponerade för Assist.", "warn"); return; }
+  // Only the entities Assist sees: no whole domains, one override per entity. Names and aliases are kept.
+  settings.domains = [];
+  for (const e of allEntities) {
+    const s = { ...setting(e.entity_id) };
+    s.expose = e.assist ? true : null;
+    settings.entities[e.entity_id] = s;
+  }
+  renderDomains(); renderRows(); setDirty();
+  show($("apply-msg"), `Valde de ${assist.length} entiteter som Assist ser. Tryck Spara och synka för att använda urvalet, eller ladda om sidan för att ångra.`, "ok");
+});
 $("only-exposed").addEventListener("change", renderRows);
 
 $("btn-login").addEventListener("click", async () => {
@@ -354,6 +370,7 @@ $("btn-apply").addEventListener("click", async () => {
   $("btn-apply").disabled = true;
   try {
     settings.report_state = $("report-state").checked;
+    settings.use_ha_aliases = $("use-ha-aliases").checked;
     settings.secure_devices_pin = $("pin").value;
     await api("settings", { body: settings });
     $("dirty").textContent = "";
@@ -379,6 +396,7 @@ async function load() {
     status = await api("status");
     settings = JSON.parse(JSON.stringify(status.settings));
     $("report-state").checked = settings.report_state;
+    $("use-ha-aliases").checked = settings.use_ha_aliases !== false;
     $("pin").value = settings.secure_devices_pin || "";
     renderSetup();
     allEntities = (await api("entities")).entities;
