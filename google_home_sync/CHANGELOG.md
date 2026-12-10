@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- "Sync now" button, and "What Google Home sees right now": the device list straight from Google, with entities Google is missing.
+- Fix: syncing named the app's own Home Assistant user, which Google does not know; it now names each linked Google user.
+- New section "From Google Home to Home Assistant": guides for Matter sharing, Nest (with a button that turns on the APIs) and the Google Assistant SDK, with a status for each.
+
 ## 0.3.0
 
 - Security: signing in again deletes the service account's older keys, so only the newest key works.
@@ -8,9 +14,6 @@
 - Finds google_assistant: in packages and other included files, and names the file and line.
 - The OAuth client can be entered in the setup guide instead of the Configuration tab.
 - Steps 4 and 5 turn green once Google Home has linked.
-- "Sync now" button, and "What Google Home sees right now": the device list straight from Google, with entities Google is missing.
-- Fix: syncing named the app's own Home Assistant user, which Google does not know; it now names each linked Google user.
-- New section "From Google Home to Home Assistant": guides for Matter sharing, Nest (with a button that turns on the APIs) and the Google Assistant SDK, with a status for each.
 - The base image is pinned, field labels on the Configuration tab, and CI with tests, linters and image builds.
 
 ## 0.2.0

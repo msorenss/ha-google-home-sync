@@ -14,7 +14,7 @@ LABEL \
   io.hass.name="Google Home Sync" \
   io.hass.description="Free sync between Home Assistant and Google Home" \
   io.hass.url="https://github.com/msorenss/ha-google-home-sync" \
-  io.hass.version="0.3.0" \
+  io.hass.version="0.4.0" \
   io.hass.type="app" \
   io.hass.arch="aarch64|amd64" \
   org.opencontainers.image.title="Google Home Sync" \
