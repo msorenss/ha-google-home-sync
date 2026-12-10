@@ -30,7 +30,7 @@ jobs:
             || { echo "::error::Dockerfile io.hass.version does not match config.yaml ($version)"; exit 1; }
 
       - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'
