@@ -1,0 +1,9 @@
+configuration:
+  google_oauth_client_id:
+    name: Google OAuth client ID (optional)
+    description: >-
+      Client ID of a Desktop app OAuth client. Easier: paste it in the app's
+      setup guide instead. A client saved in the app takes precedence.
+  google_oauth_client_secret:
+    name: Google OAuth client secret (optional)
+    description: The client secret that belongs to the client ID above.

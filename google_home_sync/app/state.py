@@ -17,6 +17,9 @@ DEFAULTS = {
     "secure_devices_pin": "",
     "google_email": "",
     "use_ha_aliases": True,
+    # The Desktop OAuth client entered in the setup guide (overrides the Configuration tab).
+    "oauth_client_id": "",
+    "oauth_client_secret": "",
 }
 
 

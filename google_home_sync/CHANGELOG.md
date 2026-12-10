@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+- Security: signing in again deletes the service account's older keys, so only the newest key works.
+- Security: the service account no longer gets the Token Creator role on the whole project, and the role is removed from earlier installs.
+- If Home Assistant rejects the configuration, the app puts its files and configuration.yaml back as they were.
+- Finds google_assistant: in packages and other included files, and names the file and line.
+- The OAuth client can be entered in the setup guide instead of the Configuration tab.
+- Steps 4 and 5 turn green once Google Home has linked.
+- The base image is pinned, field labels on the Configuration tab, and CI with tests, linters and image builds.
+
 ## 0.2.0
 
 - Sidebar icon fixed (mdi:google-home does not exist), plus an icon and logo in the app store.

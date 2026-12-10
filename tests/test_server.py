@@ -12,6 +12,7 @@ from app import state as st
 async def fake_ha(aiohttp_server):
     calls = []
     components = {"list": ["http"]}
+    check_result = {"result": "valid", "errors": None}
 
     async def config(request):
         return web.json_response({"external_url": "https://x.duckdns.org:8123/", "components": components["list"]})
@@ -27,7 +28,7 @@ async def fake_ha(aiohttp_server):
         return web.Response(text=json.dumps({"light.kok": "Kök"}))
 
     async def check(request):
-        return web.json_response({"result": "valid", "errors": None})
+        return web.json_response(check_result)
 
     async def service(request):
         calls.append(f"{request.match_info['d']}.{request.match_info['s']}")
@@ -58,6 +59,7 @@ async def fake_ha(aiohttp_server):
     app.router.add_post("/api/config/core/check_config", check)
     app.router.add_post("/api/services/{d}/{s}", service)
     srv = await aiohttp_server(app)
+    srv.check_result = check_result
     return srv, calls, components
 
 
@@ -74,6 +76,7 @@ async def client(aiohttp_client, fake_ha, tmp_path, monkeypatch):
     (tmp_path / "config" / "configuration.yaml").write_text("default_config:\n")
     c = await aiohttp_client(server.make_app())
     c.calls, c.components, c.config_dir = calls, components, tmp_path / "config"
+    c.check_result = srv.check_result
     return c
 
 
@@ -168,3 +171,70 @@ async def test_apply_refuses_without_configuration_yaml(client):
     assert resp.status == 400
     assert "configuration.yaml" in (await resp.json())["error"]
     assert not (client.config_dir / "configuration.yaml").exists()
+
+
+async def test_rejected_config_is_rolled_back(client):
+    key = {"project_id": "proj-1", "client_email": "sa@proj-1.iam.gserviceaccount.com", "private_key": "k"}
+    await client.post("/api/key", json={"key": key})
+    main = client.config_dir / "configuration.yaml"
+    before = main.read_text()
+    client.check_result.update({"result": "invalid", "errors": "bad"})
+    resp = await client.post("/api/apply", json={})
+    assert resp.status == 400
+    assert "inget ändrades" in (await resp.json())["error"]
+    assert main.read_text() == before
+    assert not (client.config_dir / "google_home_sync" / "google_assistant.yaml").exists()
+
+    # A working config stays when a later change is rejected.
+    client.check_result.update({"result": "valid", "errors": None})
+    await client.post("/api/settings", json={"domains": ["light"]})
+    assert (await client.post("/api/apply", json={})).status == 200
+    written = (client.config_dir / "google_home_sync" / "google_assistant.yaml").read_text()
+    client.check_result.update({"result": "invalid", "errors": "bad"})
+    await client.post("/api/settings", json={"domains": ["switch"]})
+    assert (await client.post("/api/apply", json={})).status == 400
+    assert (client.config_dir / "google_home_sync" / "google_assistant.yaml").read_text() == written
+    assert main.read_text().count("google_assistant: !include") == 1
+
+
+async def test_apply_reports_conflict_in_package(client):
+    await client.post("/api/key", json={"key": {"project_id": "p", "client_email": "a", "private_key": "k"}})
+    (client.config_dir / "packages").mkdir()
+    (client.config_dir / "packages" / "ga.yaml").write_text("google_assistant:\n  project_id: x\n")
+    resp = await client.post("/api/apply", json={})
+    assert resp.status == 400
+    assert "packages/ga.yaml:1" in (await resp.json())["error"]
+    assert "google_assistant" not in (client.config_dir / "configuration.yaml").read_text()
+
+
+async def test_oauth_client_entered_in_app(client, monkeypatch):
+    monkeypatch.setattr(st, "options", lambda: {"google_oauth_client_id": "old.apps.googleusercontent.com", "google_oauth_client_secret": "s"})
+    assert (await (await client.get("/api/status")).json())["oauth_client_id"] == "old.apps.googleusercontent.com"
+    bad = await client.post("/api/google/client", json={"client_id": "nope", "client_secret": "x"})
+    assert bad.status == 400
+    ok = await client.post("/api/google/client", json={"client_id": " 123-abc.apps.googleusercontent.com ", "client_secret": "GOCSPX-x"})
+    assert ok.status == 200
+    status = await (await client.get("/api/status")).json()
+    assert status["oauth_configured"] is True
+    assert status["oauth_client_id"] == "123-abc.apps.googleusercontent.com"
+    assert "GOCSPX" not in json.dumps(status)  # the secret never goes back to the browser
+    url = (await (await client.post("/api/google/login", json={})).json())["url"]
+    assert "client_id=123-abc.apps.googleusercontent.com" in url
+
+
+async def test_google_linked_status(client):
+    assert (await (await client.get("/api/status")).json())["google_linked"] is False
+    storage = client.config_dir / ".storage"
+    storage.mkdir()
+    (storage / "google_assistant").write_text(json.dumps({"version": 1, "data": {"agent_user_ids": {}}}))
+    assert (await (await client.get("/api/status")).json())["google_linked"] is False
+    (storage / "google_assistant").write_text(json.dumps({"version": 1, "data": {"agent_user_ids": {"u1": {"local_webhook_id": "w"}}}}))
+    assert (await (await client.get("/api/status")).json())["google_linked"] is True
+
+
+async def test_apply_without_google_link_still_saves(client):
+    await client.post("/api/key", json={"key": {"project_id": "p", "client_email": "a", "private_key": "k"}})
+    await client.post("/api/apply", json={})
+    client.components["list"].append("google_assistant")
+    res = await (await client.post("/api/apply", json={})).json()
+    assert res["ok"] is True and res["restart_required"] is False
