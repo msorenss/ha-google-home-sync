@@ -51,9 +51,9 @@ Either create a Desktop app client, or add `http://127.0.0.1:8765/` (with the tr
 
 1. **Settings → Apps → App store → ⋮ → Repositories**, add `https://github.com/msorenss/ha-google-home-sync`.
 2. Install **Google Home Sync**.
-3. On its **Configuration** tab, paste the client ID into `google_oauth_client_id` and the
-   secret into `google_oauth_client_secret`. Save and start the app.
-4. Open **Google Home** in the sidebar.
+3. Start it and open **Google Home** in the sidebar.
+4. Under **OAuth client for the sign-in**, paste the client ID and secret and select **Save the client**.
+   (The fields on the app's **Configuration** tab still work too; a client saved in the app wins.)
 
 ## 3. Sign in with Google
 
@@ -63,6 +63,11 @@ Either create a Desktop app client, or add `http://127.0.0.1:8765/` (with the tr
    **That is expected.** Copy the whole address from the address bar, paste it into the app and select **Continue**.
 4. Pick `PROJECT_ID` (or type it) and select **Prepare project**. The app turns on HomeGraph API,
    creates a service account and saves its key.
+
+Signing in again later is safe: the app deletes the service account's older keys, so only the
+newest key works. Versions before 0.3.0 also gave the service account the *Service Account Token
+Creator* role on the whole project; it is not needed, and the app removes it the next time you
+select **Prepare project**.
 
 The code in that address works once and expires after a few minutes. If it fails, sign in again
 and paste the new address straight away.
@@ -107,6 +112,9 @@ Google has no API for this step, so it is done by hand. The app shows every valu
    phone's home screen first, or the sign-in opens the wrong app.
 
 Later changes: tick or untick in the app and select **Save and sync**. No restart is needed.
+
+The Developer Console and linking steps turn green in the app once Google has linked: Home Assistant records the Google
+account the first time Google syncs. Reload the page after linking.
 
 ## Rooms
 
@@ -158,4 +166,9 @@ The app's own errors are in its **Log** tab.
   `google_assistant: !include google_home_sync/google_assistant.yaml`.
   A backup is saved as `configuration.yaml.google_home_sync.bak` the first time.
 
-If `configuration.yaml` already has a `google_assistant:` section, the app stops and asks you to remove it first.
+If `google_assistant:` is already set up somewhere else, in `configuration.yaml`, a package or
+another included file, the app stops and names the file and line, so you can remove it first.
+
+Before anything is loaded, the app asks Home Assistant to check the configuration. If the check
+fails, the app puts its files and `configuration.yaml` back the way they were, so a restart never
+picks up a broken configuration.

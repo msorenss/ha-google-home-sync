@@ -11,6 +11,7 @@ import base64
 import hashlib
 import html
 import json
+import logging
 import secrets
 import time
 from dataclasses import dataclass
@@ -30,7 +31,12 @@ IAM = "https://iam.googleapis.com/v1"
 
 SERVICE_ACCOUNT_ID = "ha-google-home-sync"
 REQUIRED_APIS = ["homegraph.googleapis.com", "iam.googleapis.com"]
+# Earlier versions (0.1.x-0.2.x) granted this role on the whole project. HomeGraph does not need it,
+# and it would let the key act as any service account in the project, so the setup now removes it.
 TOKEN_CREATOR_ROLE = "roles/iam.serviceAccountTokenCreator"
+
+
+LOG = logging.getLogger("google_home_sync")
 
 
 class GoogleError(Exception):
@@ -163,19 +169,39 @@ class GoogleCloud:
         )
         return email
 
-    async def grant_token_creator(self, project_id: str, email: str) -> None:
+    async def revoke_token_creator(self, project_id: str, email: str) -> bool:
+        """Remove the project-wide Token Creator role that earlier versions gave the service account.
+
+        Returns True if the policy was changed.
+        """
         _, policy = await self._call("POST", f"{CRM}/projects/{project_id}:getIamPolicy", {})
         member = f"serviceAccount:{email}"
-        bindings = policy.setdefault("bindings", [])
-        for binding in bindings:
-            if binding.get("role") == TOKEN_CREATOR_ROLE:
-                if member in binding.setdefault("members", []):
-                    return
-                binding["members"].append(member)
-                break
-        else:
-            bindings.append({"role": TOKEN_CREATOR_ROLE, "members": [member]})
+        changed = False
+        for binding in policy.get("bindings", []):
+            if binding.get("role") == TOKEN_CREATOR_ROLE and member in binding.get("members", []):
+                binding["members"].remove(member)
+                changed = True
+        if not changed:
+            return False
+        policy["bindings"] = [b for b in policy["bindings"] if b.get("members")]
         await self._call("POST", f"{CRM}/projects/{project_id}:setIamPolicy", {"policy": policy})
+        return True
+
+    async def delete_old_keys(self, project_id: str, email: str, keep: str) -> int:
+        """Delete the service account's other user-managed keys, so old keys stop working.
+
+        keep is the resource name of the key that was just created. Returns how many were deleted.
+        """
+        base = f"{IAM}/projects/{project_id}/serviceAccounts/{email}/keys"
+        _, body = await self._call("GET", f"{base}?keyTypes=USER_MANAGED")
+        deleted = 0
+        for key in body.get("keys", []):
+            name = key.get("name", "")
+            if not name or name == keep:
+                continue
+            await self._call("DELETE", f"{IAM}/{name}", ok=(200, 404))
+            deleted += 1
+        return deleted
 
     async def create_key(self, project_id: str, email: str, attempts: int = 5) -> dict:
         import asyncio
@@ -185,17 +211,33 @@ class GoogleCloud:
             # A service account that was just created can take a few seconds to become visible.
             status, body = await self._call("POST", url, {}, ok=(200, 404))
             if status == 200:
-                return json.loads(base64.b64decode(body["privateKeyData"]))
+                key = json.loads(base64.b64decode(body["privateKeyData"]))
+                # The key's resource name, so older keys can be deleted without touching this one.
+                key["_key_name"] = body.get("name", "")
+                return key
             await asyncio.sleep(2 * (attempt + 1))
         raise GoogleError("Tjänstekontot skapades men gick inte att hämta en nyckel för. Försök igen om en minut.")
 
     async def setup_project(self, project_id: str) -> dict:
-        """Enable the APIs, create the service account and return a new JSON key for it."""
+        """Enable the APIs, create the service account and return a new JSON key for it.
+
+        Older keys of the service account are deleted, and the Token Creator role that earlier
+        versions granted is removed. Both clean-ups are best effort: the new key works either way.
+        """
         await self.enable_apis(project_id)
         email = await self.ensure_service_account(project_id)
+        key = await self.create_key(project_id, email)
+        keep = key.pop("_key_name", "")
+        if keep:
+            try:
+                deleted = await self.delete_old_keys(project_id, email, keep)
+                if deleted:
+                    LOG.info("Deleted %s old key(s) of %s", deleted, email)
+            except GoogleError as err:
+                LOG.warning("Could not delete old keys of %s: %s", email, err)
         try:
-            await self.grant_token_creator(project_id, email)
-        except GoogleError:
-            # Not required for HomeGraph calls in a personal project; the key still works.
-            pass
-        return await self.create_key(project_id, email)
+            if await self.revoke_token_creator(project_id, email):
+                LOG.info("Removed the Token Creator role from %s", email)
+        except GoogleError as err:
+            LOG.warning("Could not check the IAM policy of %s: %s", project_id, err)
+        return key

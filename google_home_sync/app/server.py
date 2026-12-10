@@ -67,8 +67,26 @@ def _config_dir_ok() -> bool:
 
 
 def _oauth_client() -> tuple[str, str]:
+    """The Desktop OAuth client: the one entered in the app, else the Configuration tab's."""
+    s = st.load()
+    if s.get("oauth_client_id"):
+        return s["oauth_client_id"].strip(), (s.get("oauth_client_secret") or "").strip()
     opts = st.options()
     return (opts.get("google_oauth_client_id") or "").strip(), (opts.get("google_oauth_client_secret") or "").strip()
+
+
+def _google_linked() -> bool:
+    """True once a Google account has linked to Home Assistant (step 3 and 4 are done).
+
+    Home Assistant's google_assistant integration stores each linked Google user in
+    .storage/google_assistant as soon as Google sends its first SYNC request.
+    """
+    try:
+        with open(os.path.join(CONFIG_DIR, ".storage", "google_assistant"), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    return bool(((data or {}).get("data") or {}).get("agent_user_ids"))
 
 
 async def index(request: web.Request) -> web.FileResponse:
@@ -95,11 +113,28 @@ async def status(request: web.Request) -> web.Response:
             "google_email": s["google_email"],
             "google_signed_in": bool(app["rt"].get("google_token")),
             "oauth_configured": bool(client_id),
+            "oauth_client_id": client_id,
             "ga_loaded": ga_loaded,
+            "google_linked": _google_linked(),
             "settings": {k: s[k] for k in ("domains", "entities", "report_state", "secure_devices_pin", "use_ha_aliases")},
             "supported_domains": cw.SUPPORTED_DOMAINS,
         }
     )
+
+
+async def google_client(request: web.Request) -> web.Response:
+    """Save the Desktop OAuth client entered in the setup guide."""
+    body = await request.json()
+    client_id = (body.get("client_id") or "").strip()
+    client_secret = (body.get("client_secret") or "").strip()
+    if not client_id.endswith(".apps.googleusercontent.com"):
+        return _error("Client ID ska sluta på .apps.googleusercontent.com. Kopiera det från OAuth-klienten i Google Cloud Console.")
+    if not client_secret:
+        return _error("Fyll i Client secret också.")
+    s = st.load()
+    s["oauth_client_id"], s["oauth_client_secret"] = client_id, client_secret
+    st.save(s)
+    return web.json_response({"ok": True})
 
 
 async def google_login(request: web.Request) -> web.Response:
@@ -231,12 +266,24 @@ async def apply(request: web.Request) -> web.Response:
     config = cw.build_config(
         s["project_id"], s["domains"], s["entities"], s["report_state"], s["secure_devices_pin"], ha_aliases
     )
-    cw.write_config(CONFIG_DIR, config)
-    include_added = cw.ensure_include(CONFIG_DIR)
-
-    check = await ha.check_config()
+    previous = cw.write_config(CONFIG_DIR, config)
+    include_added = False
+    try:
+        include_added = cw.ensure_include(CONFIG_DIR)
+        check = await ha.check_config()
+    except Exception:
+        cw.restore_config(CONFIG_DIR, previous)
+        if include_added:
+            cw.remove_include(CONFIG_DIR)
+        raise
     if (check or {}).get("result") != "valid":
-        return _error(f"Home Assistant godkände inte konfigurationen: {(check or {}).get('errors')}")
+        # Put the files back as they were, so a restart never loads a configuration Home Assistant rejected.
+        cw.restore_config(CONFIG_DIR, previous)
+        if include_added:
+            cw.remove_include(CONFIG_DIR)
+        return _error(
+            f"Home Assistant godkände inte konfigurationen, så inget ändrades: {(check or {}).get('errors')}"
+        )
 
     if include_added or not await ha.ga_loaded():
         return web.json_response({"ok": True, "restart_required": True})
@@ -269,6 +316,7 @@ async def _cleanup(app: web.Application) -> None:
 ROUTES = {
     ("GET", "/"): index,
     ("GET", "/api/status"): status,
+    ("POST", "/api/google/client"): google_client,
     ("POST", "/api/google/login"): google_login,
     ("POST", "/api/google/finish"): google_finish,
     ("GET", "/api/google/projects"): google_projects,

@@ -14,8 +14,11 @@ See [DOCS.md](google_home_sync/DOCS.md) for the full setup (about 30 minutes the
 
 ## Status
 
-Version 0.1.0 shares Home Assistant entities with Google Home.
+Shares Home Assistant entities with Google Home (see the [changelog](google_home_sync/CHANGELOG.md)).
 Bringing Google Home devices into Home Assistant is planned for a later version.
+
+This is a Home Assistant OS app (add-on). HACS does not distribute apps, so you install it by adding
+this repository in the app store as above.
 
 ## Development
 
@@ -23,3 +26,7 @@ Bringing Google Home devices into Home Assistant is planned for a later version.
 pip install aiohttp pyyaml pytest pytest-aiohttp
 python -m pytest
 ```
+
+GitHub Actions runs the tests, the Home Assistant app linter and hadolint on every push and pull
+request, and builds the image for amd64 and aarch64. Pushes to `main` publish it to
+`ghcr.io/msorenss/google-home-sync`.

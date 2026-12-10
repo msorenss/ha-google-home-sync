@@ -1,0 +1,9 @@
+configuration:
+  google_oauth_client_id:
+    name: Google OAuth-klient-ID (valfritt)
+    description: >-
+      Client ID för en OAuth-klient av typen Desktop app. Enklare: klistra in
+      det i appens guide i stället. En klient som sparats i appen gäller före den här.
+  google_oauth_client_secret:
+    name: Google OAuth-klienthemlighet (valfritt)
+    description: Client secret som hör till klient-ID:t ovan.

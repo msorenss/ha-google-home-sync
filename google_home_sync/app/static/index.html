@@ -85,7 +85,12 @@
           <div class="row"><select id="project-select"></select><input type="text" id="project-manual" placeholder="…eller skriv projekt-ID"><button class="primary" id="btn-setup">Förbered projektet</button></div>
         </div>
         <p id="google-done" hidden>Klart: projektet <code id="done-project"></code> har en nyckel.</p>
-        <p id="oauth-missing" class="muted" hidden>Google-inloggning är inte konfigurerad för appen. Använd uppladdningen nedan, eller fyll i en OAuth-klient under appens Konfiguration (se dokumentationen).</p>
+        <details id="oauth-box">
+          <summary id="oauth-summary">OAuth-klient för inloggningen</summary>
+          <p class="muted">Inloggningen behöver en egen OAuth-klient av typen <strong>Desktop app</strong> (inte Web application). Skapa den i <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Google Cloud Console → Google Auth Platform → Clients</a> och klistra in värdena här. Se dokumentationen om du fastnar.</p>
+          <div class="row"><input type="text" id="oauth-id" placeholder="Client ID (…apps.googleusercontent.com)" autocomplete="off"></div>
+          <div class="row"><input type="password" id="oauth-secret" placeholder="Client secret" autocomplete="off"><button id="btn-oauth">Spara klienten</button></div>
+        </details>
         <details id="manual-key">
           <summary>Ladda upp nyckeln själv i stället</summary>
           <p class="muted">Skapa ett tjänstekonto i Google Cloud Console, aktivera HomeGraph API och ladda ner en JSON-nyckel. Välj filen här.</p>
@@ -105,6 +110,7 @@
         <p>Välj vad som ska synas nedan och tryck <strong>Spara och synka</strong>. Första gången behöver Home Assistant startas om.</p>
         <p>Kontrollera sedan att <code id="ga-url"></code> svarar <strong>405</strong> (inte 404) i mobilen.</p>
         <p>Sedan, i Google Home-appen: <strong>Enheter → + Lägg till → Fungerar med Google Home</strong>, välj <code id="test-name">[test] …</code> och logga in med ditt Home Assistant-konto.</p>
+        <p class="muted" id="link-status" hidden></p>
       </div>
     </div>
     <div class="msg" id="setup-msg"></div>
@@ -195,8 +201,12 @@ function renderSetup() {
   const keyDone = status.has_key && status.project_id;
   $("google-done").hidden = !keyDone;
   $("done-project").textContent = status.project_id;
-  $("oauth-missing").hidden = status.oauth_configured;
   $("btn-login").disabled = !status.oauth_configured;
+  $("oauth-box").open = !status.oauth_configured;
+  $("oauth-summary").textContent = status.oauth_configured
+    ? "OAuth-klient: " + status.oauth_client_id + " (byt)"
+    : "Börja här: fyll i din OAuth-klient";
+  if (!$("oauth-id").value) $("oauth-id").value = status.oauth_client_id || "";
   $("google-signin").hidden = false;
   if (keyDone) $("google-signin").querySelector("p").textContent = "Vill du byta projekt eller skapa en ny nyckel kan du logga in igen.";
   markDone("s-google", keyDone);
@@ -221,10 +231,18 @@ function renderSetup() {
     </ol>`;
   $("ga-url").textContent = base + "/api/google_assistant";
   $("test-name").textContent = "[test] ditt integrationsnamn";
-  markDone("s-link", status.ga_loaded);
+  // Home Assistant records the Google account when Google links and syncs for the first time.
+  markDone("s-console", status.google_linked);
+  markDone("s-link", status.google_linked);
+  $("link-status").hidden = false;
+  $("link-status").textContent = status.google_linked
+    ? "Klart: Google Home är länkat till Home Assistant."
+    : status.ga_loaded
+      ? "Väntar på länkningen. När du har länkat i Google Home-appen blir steg 3 och 4 gröna (ladda om sidan)."
+      : "Inte länkat än.";
 
   if (!status.config_dir_ok) show($("setup-msg"), "Appen hittar inte Home Assistants configuration.yaml. Uppdatera eller installera om appen.", "err");
-  const ready = urlOk && keyDone && status.ga_loaded;
+  const ready = urlOk && keyDone && status.ga_loaded && status.google_linked;
   $("headline").textContent = ready
     ? `Aktiv. Projekt ${status.project_id}.`
     : "Gör klart stegen nedan en gång. Därefter hanterar du allt i listan längre ner.";
@@ -317,6 +335,15 @@ $("btn-assist").addEventListener("click", () => {
   show($("apply-msg"), `Valde de ${assist.length} entiteter som Assist ser. Tryck Spara och synka för att använda urvalet, eller ladda om sidan för att ångra.`, "ok");
 });
 $("only-exposed").addEventListener("change", renderRows);
+
+$("btn-oauth").addEventListener("click", async () => {
+  try {
+    await api("google/client", { body: { client_id: $("oauth-id").value, client_secret: $("oauth-secret").value } });
+    $("oauth-secret").value = "";
+    show($("setup-msg"), "OAuth-klienten är sparad. Tryck på Logga in med Google.", "ok");
+    await load();
+  } catch (err) { show($("setup-msg"), err.message, "err"); }
+});
 
 $("btn-login").addEventListener("click", async () => {
   try {
