@@ -175,6 +175,7 @@ The selection is copied when you press the button; it does not follow later chan
 | `/api/google_assistant` does not load at all | Google cannot reach Home Assistant either. Check DuckDNS, port forwarding and the certificate. |
 | "Could not reach [test] …" in the Google Home app | Usually the 404 above. If the address answers 405, turn on debug logging (below) and link again. |
 | Devices don't update in Google | HomeGraph API is off, or the key is missing. Sign in again and select **Prepare project**. |
+| The app says it is not linked, but Google Home shows the integration | Select **Check the link** in step 5. The app asks Google directly, and repairs Home Assistant's record if Google knows the link. If Google does not know it either, remove the [test] integration in the Google Home app and link again. |
 | An entity is shared but missing in **What Google Home sees** | Select **Sync now**. If it is still missing, its domain or device class may not be supported by Google. |
 
 Debug logging, in `configuration.yaml`:

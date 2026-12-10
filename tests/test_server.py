@@ -47,6 +47,12 @@ async def fake_ha(aiohttp_server):
             cmd = msg.json()
             if cmd["type"] == "config/entity_registry/get_entries":
                 result = {eid: {"aliases": ["Taklampan"] if eid == "light.kok" else []} for eid in cmd["entity_ids"]}
+            elif cmd["type"] == "config/auth/list":
+                result = [
+                    {"id": "marcus-id", "name": "Marcus", "is_active": True, "system_generated": False},
+                    {"id": "guest-id", "name": "Gäst", "is_active": True, "system_generated": False},
+                    {"id": "super-id", "name": "Supervisor", "is_active": True, "system_generated": True},
+                ]
             elif cmd["type"] == "homeassistant/expose_entity/list":
                 result = {"exposed_entities": {"light.kok": {"conversation": True}, "switch.kaffe": {"conversation": False}}}
             else:
@@ -305,3 +311,51 @@ async def test_nest_enable_needs_sign_in_then_enables_apis(client, monkeypatch):
     monkeypatch.setattr(server.g.GoogleCloud, "enable_apis", fake_enable)
     assert (await (await client.post("/api/nest/enable", json={})).json()) == {"ok": True, "project_id": "proj-9"}
     assert seen["args"] == ("proj-9", server.g.NEST_APIS)
+
+
+async def test_check_link_finds_link_home_assistant_lost_and_repairs_it(client, monkeypatch):
+    resp = await client.post("/api/google/check-link", json={})
+    assert resp.status == 400  # no key yet
+    await client.post("/api/key", json={"key": {"project_id": "p", "client_email": "a", "private_key": "k"}})
+    client.components["list"].append("google_assistant")
+    link(client, "old-id")  # Home Assistant remembers a user Google no longer knows
+    asked = []
+
+    async def fake_token(session, key):
+        return "sa-token"
+
+    async def fake_devices(session, token, user):
+        asked.append(user)
+        return [{"id": "light.kok"}] if user == "marcus-id" else None
+
+    monkeypatch.setattr(server.g, "service_account_token", fake_token)
+    monkeypatch.setattr(server.g, "homegraph_devices", fake_devices)
+    body = await (await client.post("/api/google/check-link", json={})).json()
+    assert asked == ["old-id", "marcus-id", "guest-id"]  # never the Supervisor's system user
+    assert body["linked"] == [{"user": "Marcus", "devices": 1, "repaired": True}]
+    assert body["stale"] == ["old-id"]
+    # Google is asked to sync Marcus again, so Home Assistant records the link itself.
+    assert client.calls == ["google_assistant.request_sync", {"agent_user_id": "marcus-id"}]
+    status = await (await client.get("/api/status")).json()
+    assert status["google_linked"] is True
+    # Sync now also covers the user the check found.
+    client.calls.clear()
+    link(client)
+    assert (await client.post("/api/sync", json={})).status == 200
+    assert client.calls == ["google_assistant.request_sync", {"agent_user_id": "marcus-id"}]
+
+
+async def test_check_link_when_nothing_is_linked(client, monkeypatch):
+    await client.post("/api/key", json={"key": {"project_id": "p", "client_email": "a", "private_key": "k"}})
+
+    async def fake_token(session, key):
+        return "sa-token"
+
+    async def fake_devices(session, token, user):
+        return None
+
+    monkeypatch.setattr(server.g, "service_account_token", fake_token)
+    monkeypatch.setattr(server.g, "homegraph_devices", fake_devices)
+    body = await (await client.post("/api/google/check-link", json={})).json()
+    assert body["linked"] == [] and body["checked_users"] == 2 and body["project_id"] == "p"
+    assert (await (await client.get("/api/status")).json())["google_linked"] is False

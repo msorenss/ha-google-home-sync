@@ -123,6 +123,15 @@ class HomeAssistant:
             e["assist"] = assist.get(e["entity_id"], False)
         return sorted(result, key=lambda e: (e["domain"], e["name"].lower()))
 
+    async def users(self) -> list[dict]:
+        """Home Assistant's active, non-system users (the accounts Google can be linked with)."""
+        (result,) = await self.ws_commands([{"type": "config/auth/list"}])
+        if result is None:
+            raise HAError("Home Assistant gav inte ut användarlistan.")
+        return [
+            u for u in result if u.get("is_active", True) and not u.get("system_generated") and u.get("id")
+        ]
+
     async def check_config(self) -> dict:
         return await self._request("POST", "/config/core/check_config")
 

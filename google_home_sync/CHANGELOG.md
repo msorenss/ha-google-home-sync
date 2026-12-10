@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- Fix: the app could say "not linked" although Google Home was linked. Home Assistant forgets a linked user if Google once answers "not found" to a sync, while the link in Google Home stays.
+- "Check the link" button: asks Google directly which Home Assistant users are linked, and if Home Assistant has lost one, asks Google to sync so Home Assistant records it again.
+
 ## 0.4.1
 
 - Installs and updates download a ready-built image instead of building it on your Home Assistant, which takes seconds instead of minutes.
