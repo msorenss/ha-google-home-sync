@@ -324,13 +324,17 @@ async def test_check_link_finds_link_home_assistant_lost_and_repairs_it(client, 
     async def fake_token(session, key):
         return "sa-token"
 
-    async def fake_devices(session, token, user):
+    async def fake_probe(session, token, user):
         asked.append(user)
-        return [{"id": "light.kok"}] if user == "marcus-id" else None
+        ok = user == "marcus-id"
+        return {"sync_status": 200 if ok else 404, "sync_message": "" if ok else "Requested entity was not found.",
+                "devices": 1 if ok else None, "request_sync_status": 200 if ok else 404,
+                "request_sync_message": "", "linked": ok}
 
     monkeypatch.setattr(server.g, "service_account_token", fake_token)
-    monkeypatch.setattr(server.g, "homegraph_devices", fake_devices)
+    monkeypatch.setattr(server.g, "homegraph_probe", fake_probe)
     body = await (await client.post("/api/google/check-link", json={})).json()
+    assert body["details"][0]["sync_message"] == "Requested entity was not found." and body["details"][0]["stored"] is True
     assert asked == ["old-id", "marcus-id", "guest-id"]  # never the Supervisor's system user
     assert body["linked"] == [{"user": "Marcus", "devices": 1, "repaired": True}]
     assert body["stale"] == ["old-id"]
@@ -351,11 +355,12 @@ async def test_check_link_when_nothing_is_linked(client, monkeypatch):
     async def fake_token(session, key):
         return "sa-token"
 
-    async def fake_devices(session, token, user):
-        return None
+    async def fake_probe(session, token, user):
+        return {"sync_status": 404, "sync_message": "x", "devices": None, "request_sync_status": 404,
+                "request_sync_message": "x", "linked": False}
 
     monkeypatch.setattr(server.g, "service_account_token", fake_token)
-    monkeypatch.setattr(server.g, "homegraph_devices", fake_devices)
+    monkeypatch.setattr(server.g, "homegraph_probe", fake_probe)
     body = await (await client.post("/api/google/check-link", json={})).json()
     assert body["linked"] == [] and body["checked_users"] == 2 and body["project_id"] == "p"
     assert (await (await client.get("/api/status")).json())["google_linked"] is False

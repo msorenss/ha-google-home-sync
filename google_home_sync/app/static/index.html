@@ -432,8 +432,12 @@ $("btn-check-link").addEventListener("click", async () => {
   show($("link-msg"), "Frågar Google…", "warn");
   try {
     const r = await api("google/check-link", { body: {} });
+    const details = r.details.map((d) =>
+      `${d.user}${d.stored ? " (sparad i HA)" : ""}: sync ${d.sync_status}${d.sync_message ? " " + d.sync_message : ""}` +
+      `${d.devices != null ? ", " + d.devices + " enheter" : ""}; requestSync ${d.request_sync_status}${d.request_sync_message ? " " + d.request_sync_message : ""}`);
+    const info = `Projekt ${r.project_id}, nyckel ${r.service_account}.\n` + details.join("\n");
     if (r.linked.length) {
-      const who = r.linked.map((l) => `${l.user} (${l.devices} enheter hos Google)`).join(", ");
+      const who = r.linked.map((l) => l.user + (l.devices != null ? ` (${l.devices} enheter hos Google)` : "")).join(", ");
       let text = `Länkat enligt Google: ${who}.`;
       if (r.linked.some((l) => l.repaired)) {
         text += r.ga_loaded
@@ -441,12 +445,21 @@ $("btn-check-link").addEventListener("click", async () => {
           : " Home Assistant har inte läst in Google-kopplingen: tryck Spara och synka och starta om.";
       }
       show($("link-msg"), text, "ok");
+    } else if (r.stored) {
+      show($("link-msg"),
+        "Home Assistant har länkningen sparad, men Google svarar att den inte finns när appen frågar med projektets nyckel. " +
+        "Det betyder oftast att länkningen i Google Home-appen hör till ett annat Google Cloud-projekt än nyckeln, " +
+        "eller att Googles svar nedan visar ett annat fel. Skicka gärna raderna nedan till mig.", "warn");
     } else {
       show($("link-msg"),
         `Google känner inte till någon länkning till Home Assistant i projektet ${r.project_id} (kontrollerade ${r.checked_users} konton). ` +
         "Vanliga orsaker: integrationen i Developer Console hör till ett annat Google Cloud-projekt, eller så länkade du med ett Home Assistant-konto som har tagits bort. " +
         "Ta bort [test]-integrationen i Google Home-appen och länka igen.", "err");
     }
+    const pre = document.createElement("pre");
+    pre.style.cssText = "white-space:pre-wrap;font-size:12px;margin:8px 0 0";
+    pre.textContent = info;
+    $("link-msg").appendChild(pre);
     await load();
   } catch (err) { show($("link-msg"), err.message, "err"); }
   $("btn-check-link").disabled = false;

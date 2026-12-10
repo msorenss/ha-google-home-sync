@@ -374,16 +374,18 @@ async def check_link(request: web.Request) -> web.Response:
     except (HAError, aiohttp.ClientError, KeyError, TypeError, ValueError) as err:
         LOG.warning("Could not list Home Assistant users: %s", err)
     token = await g.service_account_token(request.app["http"], key)
-    linked: dict[str, int] = {}
+    probes: dict[str, dict] = {}
     for user_id in candidates:
-        devices = await g.homegraph_devices(request.app["http"], token, user_id)
-        if devices is not None:
-            linked[user_id] = len(devices)
+        probes[user_id] = await g.homegraph_probe(request.app["http"], token, user_id)
+    linked = [u for u, p in probes.items() if p["linked"]]
+    LOG.info("Link check in %s: %s", s["project_id"], {u: (p["sync_status"], p["request_sync_status"]) for u, p in probes.items()})
 
     s["linked_agent_users"] = sorted(linked)
     st.save(s)
     repaired = [u for u in linked if u not in stored]
     ga_loaded = await ha.ga_loaded()
+    # A successful requestSync already makes Google send a SYNC, which is what records the user
+    # in Home Assistant again; ask through Home Assistant too, as that is what it does itself.
     if repaired and ga_loaded:
         for user_id in repaired:
             try:
@@ -393,12 +395,18 @@ async def check_link(request: web.Request) -> web.Response:
     return web.json_response(
         {
             "project_id": s["project_id"],
+            "service_account": key.get("client_email", ""),
             "ga_loaded": ga_loaded,
             "linked": [
-                {"user": users_by_id.get(u, u), "devices": n, "repaired": u in repaired} for u, n in linked.items()
+                {"user": users_by_id.get(u, u), "devices": probes[u]["devices"], "repaired": u in repaired}
+                for u in linked
             ],
             "stale": [users_by_id.get(u, u) for u in stored if u not in linked],
+            "stored": len(stored),
             "checked_users": len(candidates),
+            "details": [
+                {"user": users_by_id.get(u, u), "id": u, "stored": u in stored, **p} for u, p in probes.items()
+            ],
         }
     )
 
