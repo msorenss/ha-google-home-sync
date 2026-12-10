@@ -207,7 +207,7 @@ async def test_homegraph_devices_against_fake_google(aiohttp_server, monkeypatch
     async with aiohttp.ClientSession() as session:
         access = await g.service_account_token(session, key)
         devices = await g.homegraph_devices(session, access, "u1")
-        assert await g.homegraph_devices(session, access, "nobody") == []
+        assert await g.homegraph_devices(session, access, "nobody") is None
     assert seen == {"grant": g.JWT_GRANT, "auth": "Bearer sa-token"}
     assert devices == [
         {"id": "switch.kaffe", "name": "Kaffe", "nicknames": ["Bryggaren"], "type": "outlet", "room": ""},

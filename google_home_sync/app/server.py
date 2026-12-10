@@ -75,11 +75,12 @@ def _oauth_client() -> tuple[str, str]:
     return (opts.get("google_oauth_client_id") or "").strip(), (opts.get("google_oauth_client_secret") or "").strip()
 
 
-def _linked_agent_users() -> list[str]:
-    """The Google users linked to Home Assistant (empty until step 3 and 4 are done).
+def _stored_agent_users() -> list[str]:
+    """The linked users Home Assistant itself has recorded.
 
     Home Assistant's google_assistant integration stores each linked Google user's agent user id in
-    .storage/google_assistant as soon as Google sends its first SYNC request.
+    .storage/google_assistant when Google sends a SYNC request, and drops it again if Google ever
+    answers 404 to a sync. So it can be empty while the Google Home app still shows the link.
     """
     try:
         with open(os.path.join(CONFIG_DIR, ".storage", "google_assistant"), encoding="utf-8") as fh:
@@ -88,6 +89,11 @@ def _linked_agent_users() -> list[str]:
         return []
     users = ((data or {}).get("data") or {}).get("agent_user_ids") or {}
     return sorted(users) if isinstance(users, dict) else []
+
+
+def _linked_agent_users() -> list[str]:
+    """Linked users: Home Assistant's record, plus those the link check confirmed with Google."""
+    return sorted(set(_stored_agent_users()) | set(st.load().get("linked_agent_users") or []))
 
 
 def _load_key() -> dict | None:
@@ -339,9 +345,62 @@ async def google_devices(request: web.Request) -> web.Response:
     token = await g.service_account_token(request.app["http"], key)
     devices: dict[str, dict] = {}
     for user in users:
-        for device in await g.homegraph_devices(request.app["http"], token, user):
+        for device in await g.homegraph_devices(request.app["http"], token, user) or []:
             devices.setdefault(device["id"], device)
     return web.json_response({"linked": True, "devices": list(devices.values())})
+
+
+async def check_link(request: web.Request) -> web.Response:
+    """Ask Google directly which Home Assistant users are linked, and repair Home Assistant's record.
+
+    Each Home Assistant user who could have signed in from the Google Home app is looked up in
+    HomeGraph with the app's key. Google answers 404 for users it does not know in this project.
+    For linked users that Home Assistant has lost track of, a sync is requested, which makes Google
+    send a SYNC to Home Assistant, so Home Assistant records the user again.
+    """
+    ha: HomeAssistant = request.app["ha"]
+    s = st.load()
+    key = _load_key()
+    if not s["project_id"] or not key:
+        return _error("Gör klart steg 2 först: appen behöver Google-projektets nyckel för att fråga Google.")
+    stored = _stored_agent_users()
+    candidates = list(stored)
+    users_by_id: dict[str, str] = {}
+    try:
+        for user in await ha.users():
+            users_by_id[user["id"]] = user.get("name") or user["id"]
+            if user["id"] not in candidates:
+                candidates.append(user["id"])
+    except (HAError, aiohttp.ClientError, KeyError, TypeError, ValueError) as err:
+        LOG.warning("Could not list Home Assistant users: %s", err)
+    token = await g.service_account_token(request.app["http"], key)
+    linked: dict[str, int] = {}
+    for user_id in candidates:
+        devices = await g.homegraph_devices(request.app["http"], token, user_id)
+        if devices is not None:
+            linked[user_id] = len(devices)
+
+    s["linked_agent_users"] = sorted(linked)
+    st.save(s)
+    repaired = [u for u in linked if u not in stored]
+    ga_loaded = await ha.ga_loaded()
+    if repaired and ga_loaded:
+        for user_id in repaired:
+            try:
+                await ha.call_service("google_assistant", "request_sync", {"agent_user_id": user_id})
+            except HAError as err:
+                LOG.warning("request_sync for %s failed: %s", user_id, err)
+    return web.json_response(
+        {
+            "project_id": s["project_id"],
+            "ga_loaded": ga_loaded,
+            "linked": [
+                {"user": users_by_id.get(u, u), "devices": n, "repaired": u in repaired} for u, n in linked.items()
+            ],
+            "stale": [users_by_id.get(u, u) for u in stored if u not in linked],
+            "checked_users": len(candidates),
+        }
+    )
 
 
 async def nest_enable(request: web.Request) -> web.Response:
@@ -387,6 +446,7 @@ ROUTES = {
     ("POST", "/api/sync"): sync_now,
     ("GET", "/api/google/devices"): google_devices,
     ("POST", "/api/nest/enable"): nest_enable,
+    ("POST", "/api/google/check-link"): check_link,
 }
 
 

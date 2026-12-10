@@ -113,6 +113,8 @@
         <p>Kontrollera sedan att <code id="ga-url"></code> svarar <strong>405</strong> (inte 404) i mobilen.</p>
         <p>Sedan, i Google Home-appen: <strong>Enheter → + Lägg till → Fungerar med Google Home</strong>, välj <code id="test-name">[test] …</code> och logga in med ditt Home Assistant-konto.</p>
         <p class="muted" id="link-status" hidden></p>
+        <div class="row"><button id="btn-check-link" title="Fråga Google direkt vilka Home Assistant-konton som är länkade">Kontrollera länkningen</button></div>
+        <div class="msg" id="link-msg"></div>
       </div>
     </div>
     <div class="msg" id="setup-msg"></div>
@@ -294,7 +296,7 @@ function renderSetup() {
   $("link-status").textContent = status.google_linked
     ? "Klart: Google Home är länkat till Home Assistant."
     : status.ga_loaded
-      ? "Väntar på länkningen. När du har länkat i Google Home-appen blir steg 3 och 4 gröna (ladda om sidan)."
+      ? "Ser inte länkningen än. Har du redan länkat i Google Home-appen, tryck Kontrollera länkningen så frågar appen Google direkt."
       : "Inte länkat än.";
 
   renderGoogleToHa();
@@ -424,6 +426,31 @@ $("btn-assist").addEventListener("click", () => {
 $("only-exposed").addEventListener("change", renderRows);
 
 $("google-view").addEventListener("toggle", () => { if ($("google-view").open) loadGoogleView(); });
+
+$("btn-check-link").addEventListener("click", async () => {
+  $("btn-check-link").disabled = true;
+  show($("link-msg"), "Frågar Google…", "warn");
+  try {
+    const r = await api("google/check-link", { body: {} });
+    if (r.linked.length) {
+      const who = r.linked.map((l) => `${l.user} (${l.devices} enheter hos Google)`).join(", ");
+      let text = `Länkat enligt Google: ${who}.`;
+      if (r.linked.some((l) => l.repaired)) {
+        text += r.ga_loaded
+          ? " Home Assistant hade tappat bort länkningen, så appen bad Google synka igen. Då sparar Home Assistant den på nytt."
+          : " Home Assistant har inte läst in Google-kopplingen: tryck Spara och synka och starta om.";
+      }
+      show($("link-msg"), text, "ok");
+    } else {
+      show($("link-msg"),
+        `Google känner inte till någon länkning till Home Assistant i projektet ${r.project_id} (kontrollerade ${r.checked_users} konton). ` +
+        "Vanliga orsaker: integrationen i Developer Console hör till ett annat Google Cloud-projekt, eller så länkade du med ett Home Assistant-konto som har tagits bort. " +
+        "Ta bort [test]-integrationen i Google Home-appen och länka igen.", "err");
+    }
+    await load();
+  } catch (err) { show($("link-msg"), err.message, "err"); }
+  $("btn-check-link").disabled = false;
+});
 
 $("btn-sync").addEventListener("click", async () => {
   $("btn-sync").disabled = true;

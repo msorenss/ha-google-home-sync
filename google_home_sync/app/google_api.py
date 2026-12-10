@@ -291,15 +291,20 @@ async def service_account_token(session: aiohttp.ClientSession, key: dict, scope
         return body["access_token"]
 
 
-async def homegraph_devices(session: aiohttp.ClientSession, access_token: str, agent_user_id: str) -> list[dict]:
-    """The devices Google Home has for one linked Home Assistant user, simplified for the page."""
+async def homegraph_devices(
+    session: aiohttp.ClientSession, access_token: str, agent_user_id: str
+) -> list[dict] | None:
+    """The devices Google Home has for one Home Assistant user, simplified for the page.
+
+    Returns None when Google does not know the user in this project, that is, it is not linked.
+    """
     payload = {"requestId": secrets.token_hex(8), "agentUserId": agent_user_id}
     headers = {"Authorization": f"Bearer {access_token}"}
     async with session.post(f"{HOMEGRAPH}/devices:sync", json=payload, headers=headers) as resp:
         text = await resp.text()
         body = json.loads(text) if text else {}
         if resp.status == 404:
-            return []  # Google has no devices for this user (not linked, or unlinked since)
+            return None  # Google does not know this user in this project: not linked
         if resp.status != 200:
             message = body.get("error", {}).get("message") if isinstance(body.get("error"), dict) else text
             raise GoogleError(f"HomeGraph svarade {resp.status}: {message}")
