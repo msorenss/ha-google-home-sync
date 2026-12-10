@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Installs and updates download a ready-built image instead of building it on your Home Assistant, which takes seconds instead of minutes.
+
 ## 0.4.0
 
 - "Sync now" button, and "What Google Home sees right now": the device list straight from Google, with entities Google is missing.

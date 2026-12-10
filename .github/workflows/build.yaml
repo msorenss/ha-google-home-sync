@@ -45,6 +45,9 @@ jobs:
           context: google_home_sync
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
+          # Plain per-arch manifests only, without attestation entries.
+          provenance: false
+          sbom: false
           tags: |
             ${{ steps.info.outputs.image }}:${{ steps.info.outputs.version }}
             ${{ steps.info.outputs.image }}:latest
