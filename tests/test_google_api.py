@@ -193,14 +193,22 @@ async def test_homegraph_devices_against_fake_google(aiohttp_server, monkeypatch
         body = await request.json()
         if body["agentUserId"] == "nobody":
             return web.json_response({"error": {"message": "not found"}}, status=404)
-        return web.json_response({"devices": [
+        return web.json_response({"requestId": body["requestId"], "payload": {"agentUserId": "u1", "devices": [
             {"id": "switch.kaffe", "type": "action.devices.types.OUTLET", "name": {"name": "Kaffe", "nicknames": ["Bryggaren"]}},
             {"id": "light.kok", "type": "action.devices.types.LIGHT", "name": {"name": "Köket"}, "roomHint": "Kök"},
-        ]})
+        ]}})
 
     app = web.Application()
     app.router.add_post("/token", token)
+    async def request_sync(request):
+        body = await request.json()
+        seen["rs"] = body
+        if body["agentUserId"] == "nobody":
+            return web.json_response({"error": {"message": "Requested entity was not found."}}, status=404)
+        return web.json_response({})
+
     app.router.add_post("/hg/devices:sync", sync)
+    app.router.add_post("/hg/devices:requestSync", request_sync)
     srv = await aiohttp_server(app)
     monkeypatch.setattr(g, "HOMEGRAPH", str(srv.make_url("/hg")))
     key["token_uri"] = str(srv.make_url("/token"))
@@ -208,7 +216,13 @@ async def test_homegraph_devices_against_fake_google(aiohttp_server, monkeypatch
         access = await g.service_account_token(session, key)
         devices = await g.homegraph_devices(session, access, "u1")
         assert await g.homegraph_devices(session, access, "nobody") is None
-    assert seen == {"grant": g.JWT_GRANT, "auth": "Bearer sa-token"}
+        probe = await g.homegraph_probe(session, access, "u1")
+        nobody = await g.homegraph_probe(session, access, "nobody")
+    assert seen["grant"] == g.JWT_GRANT and seen["auth"] == "Bearer sa-token"
+    assert probe == {"sync_status": 200, "sync_message": "", "devices": 2, "request_sync_status": 200,
+                     "request_sync_message": "", "linked": True}
+    assert nobody["linked"] is False and nobody["request_sync_message"] == "Requested entity was not found."
+    assert seen["rs"] == {"agentUserId": "nobody", "async": True}
     assert devices == [
         {"id": "switch.kaffe", "name": "Kaffe", "nicknames": ["Bryggaren"], "type": "outlet", "room": ""},
         {"id": "light.kok", "name": "Köket", "nicknames": [], "type": "light", "room": "Kök"},

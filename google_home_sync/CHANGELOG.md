@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3
+
+- The link check also tries requestSync, the call Home Assistant itself makes, and shows Google's exact answer for each account, with the project and key it used.
+- If Home Assistant has the link saved but Google does not know it, the app says so instead of "not linked".
+- Fix: "What Google Home sees" read the device list from the wrong place in Google's answer.
+
 ## 0.4.2
 
 - Fix: the app could say "not linked" although Google Home was linked. Home Assistant forgets a linked user if Google once answers "not found" to a sync, while the link in Google Home stays.

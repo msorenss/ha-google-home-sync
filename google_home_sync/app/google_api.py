@@ -291,25 +291,27 @@ async def service_account_token(session: aiohttp.ClientSession, key: dict, scope
         return body["access_token"]
 
 
-async def homegraph_devices(
-    session: aiohttp.ClientSession, access_token: str, agent_user_id: str
-) -> list[dict] | None:
-    """The devices Google Home has for one Home Assistant user, simplified for the page.
-
-    Returns None when Google does not know the user in this project, that is, it is not linked.
-    """
-    payload = {"requestId": secrets.token_hex(8), "agentUserId": agent_user_id}
+async def homegraph_call(
+    session: aiohttp.ClientSession, access_token: str, method: str, payload: dict
+) -> tuple[int, dict, str]:
+    """POST to HomeGraph. Returns (status, body, Google's error message or "")."""
     headers = {"Authorization": f"Bearer {access_token}"}
-    async with session.post(f"{HOMEGRAPH}/devices:sync", json=payload, headers=headers) as resp:
+    async with session.post(f"{HOMEGRAPH}/devices:{method}", json=payload, headers=headers) as resp:
         text = await resp.text()
-        body = json.loads(text) if text else {}
-        if resp.status == 404:
-            return None  # Google does not know this user in this project: not linked
-        if resp.status != 200:
-            message = body.get("error", {}).get("message") if isinstance(body.get("error"), dict) else text
-            raise GoogleError(f"HomeGraph svarade {resp.status}: {message}")
+        try:
+            body = json.loads(text) if text else {}
+        except json.JSONDecodeError:
+            body = {}
+        error = body.get("error") if isinstance(body, dict) else None
+        message = (error.get("message") if isinstance(error, dict) else "") or ("" if resp.status == 200 else text[:200])
+        return resp.status, body if isinstance(body, dict) else {}, message
+
+
+def _simplify_devices(body: dict) -> list[dict]:
+    # The devices are under "payload" in Google's answer; accept them at the top level too.
+    raw = (body.get("payload") or {}).get("devices") or body.get("devices") or []
     devices = []
-    for device in body.get("devices", []):
+    for device in raw:
         name = device.get("name") or {}
         devices.append(
             {
@@ -321,3 +323,42 @@ async def homegraph_devices(
             }
         )
     return sorted(devices, key=lambda d: (d["room"].lower(), d["name"].lower()))
+
+
+async def homegraph_devices(
+    session: aiohttp.ClientSession, access_token: str, agent_user_id: str
+) -> list[dict] | None:
+    """The devices Google Home has for one Home Assistant user, simplified for the page.
+
+    Returns None when Google answers 404 (it does not know the user in this project).
+    """
+    status, body, message = await homegraph_call(
+        session, access_token, "sync", {"requestId": secrets.token_hex(8), "agentUserId": agent_user_id}
+    )
+    if status == 404:
+        return None
+    if status != 200:
+        raise GoogleError(f"HomeGraph svarade {status}: {message}")
+    return _simplify_devices(body)
+
+
+async def homegraph_probe(session: aiohttp.ClientSession, access_token: str, agent_user_id: str) -> dict:
+    """Ask HomeGraph about one user in two ways, for the link check, and keep Google's answers.
+
+    devices:sync reads what Google has stored; devices:requestSync is what Home Assistant itself
+    calls, and makes Google fetch the device list from Home Assistant again when it succeeds.
+    """
+    sync_status, body, sync_message = await homegraph_call(
+        session, access_token, "sync", {"requestId": secrets.token_hex(8), "agentUserId": agent_user_id}
+    )
+    rs_status, _, rs_message = await homegraph_call(
+        session, access_token, "requestSync", {"agentUserId": agent_user_id, "async": True}
+    )
+    return {
+        "sync_status": sync_status,
+        "sync_message": sync_message,
+        "devices": len(_simplify_devices(body)) if sync_status == 200 else None,
+        "request_sync_status": rs_status,
+        "request_sync_message": rs_message,
+        "linked": sync_status == 200 or rs_status == 200,
+    }
