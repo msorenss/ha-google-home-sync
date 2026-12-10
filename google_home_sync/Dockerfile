@@ -2,7 +2,7 @@
 FROM ghcr.io/home-assistant/base:3.24-2026.11.1
 
 # hadolint ignore=DL3018
-RUN apk add --no-cache python3 py3-aiohttp py3-yaml
+RUN apk add --no-cache python3 py3-aiohttp py3-yaml py3-cryptography
 
 COPY app /app
 WORKDIR /

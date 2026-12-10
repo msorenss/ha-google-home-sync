@@ -15,7 +15,8 @@ See [DOCS.md](google_home_sync/DOCS.md) for the full setup (about 30 minutes the
 ## Status
 
 Shares Home Assistant entities with Google Home (see the [changelog](google_home_sync/CHANGELOG.md)).
-Bringing Google Home devices into Home Assistant is planned for a later version.
+For the other direction, Google Home to Home Assistant, the app guides you through Matter sharing,
+the Nest integration and the Google Assistant SDK (Google has no API that hands out every device).
 
 This is a Home Assistant OS app (add-on). HACS does not distribute apps, so you install it by adding
 this repository in the app store as above.
@@ -23,7 +24,7 @@ this repository in the app store as above.
 ## Development
 
 ```sh
-pip install aiohttp pyyaml pytest pytest-aiohttp
+pip install aiohttp pyyaml cryptography pytest pytest-aiohttp
 python -m pytest
 ```
 

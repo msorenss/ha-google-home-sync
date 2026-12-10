@@ -32,6 +32,9 @@ async def fake_ha(aiohttp_server):
 
     async def service(request):
         calls.append(f"{request.match_info['d']}.{request.match_info['s']}")
+        body = await request.json()
+        if body:
+            calls.append(body)
         return web.json_response([])
 
     async def websocket(request):
@@ -116,8 +119,18 @@ async def test_full_apply_flow(client):
     # After the restart Home Assistant has loaded google_assistant: apply reloads and syncs.
     client.components["list"].append("google_assistant")
     res = await (await client.post("/api/apply", json={})).json()
-    assert res == {"ok": True, "restart_required": False, "synced": True}
-    assert client.calls == ["google_assistant.reload", "google_assistant.request_sync"]
+    assert res == {"ok": True, "restart_required": False, "synced": False}  # nobody linked yet
+    assert client.calls == ["google_assistant.reload"]  # reload syncs linked users by itself
+    link(client, "user-1")
+    res = await (await client.post("/api/apply", json={})).json()
+    assert res["synced"] is True
+
+
+def link(client, *users):
+    storage = client.config_dir / ".storage"
+    storage.mkdir(exist_ok=True)
+    data = {u: {"local_webhook_id": "w"} for u in users}
+    (storage / "google_assistant").write_text(json.dumps({"version": 1, "data": {"agent_user_ids": data}}))
 
 
 async def test_only_ingress_allowed(client, monkeypatch):
@@ -224,11 +237,9 @@ async def test_oauth_client_entered_in_app(client, monkeypatch):
 
 async def test_google_linked_status(client):
     assert (await (await client.get("/api/status")).json())["google_linked"] is False
-    storage = client.config_dir / ".storage"
-    storage.mkdir()
-    (storage / "google_assistant").write_text(json.dumps({"version": 1, "data": {"agent_user_ids": {}}}))
+    link(client)
     assert (await (await client.get("/api/status")).json())["google_linked"] is False
-    (storage / "google_assistant").write_text(json.dumps({"version": 1, "data": {"agent_user_ids": {"u1": {"local_webhook_id": "w"}}}}))
+    link(client, "u1")
     assert (await (await client.get("/api/status")).json())["google_linked"] is True
 
 
@@ -238,3 +249,59 @@ async def test_apply_without_google_link_still_saves(client):
     client.components["list"].append("google_assistant")
     res = await (await client.post("/api/apply", json={})).json()
     assert res["ok"] is True and res["restart_required"] is False
+
+
+async def test_sync_now_names_each_linked_user(client):
+    resp = await client.post("/api/sync", json={})
+    assert resp.status == 400 and "inte inläst" in (await resp.json())["error"]
+    client.components["list"].append("google_assistant")
+    resp = await client.post("/api/sync", json={})
+    assert resp.status == 400 and "länkat" in (await resp.json())["error"]
+    link(client, "u1", "u2")
+    assert (await client.post("/api/sync", json={})).status == 200
+    assert client.calls == [
+        "google_assistant.request_sync", {"agent_user_id": "u1"},
+        "google_assistant.request_sync", {"agent_user_id": "u2"},
+    ]
+
+
+async def test_status_lists_google_to_ha_components(client):
+    client.components["list"].extend(["matter", "nest.sensor"])
+    status = await (await client.get("/api/status")).json()
+    assert status["components"] == {"nest": True, "matter": True, "google_assistant_sdk": False}
+
+
+async def test_google_devices_from_homegraph(client, monkeypatch):
+    assert (await (await client.get("/api/google/devices")).json()) == {"linked": False, "devices": []}
+    link(client, "u1")
+    await client.post("/api/key", json={"key": {"project_id": "p", "client_email": "a", "private_key": "k"}})
+    seen = {}
+
+    async def fake_token(session, key):
+        seen["key"] = key["client_email"]
+        return "sa-token"
+
+    async def fake_devices(session, token, user):
+        seen["call"] = (token, user)
+        return [{"id": "light.kok", "name": "Köket", "nicknames": [], "type": "light", "room": "Kök"}]
+
+    monkeypatch.setattr(server.g, "service_account_token", fake_token)
+    monkeypatch.setattr(server.g, "homegraph_devices", fake_devices)
+    body = await (await client.get("/api/google/devices")).json()
+    assert body["linked"] is True and body["devices"][0]["id"] == "light.kok"
+    assert seen == {"key": "a", "call": ("sa-token", "u1")}
+
+
+async def test_nest_enable_needs_sign_in_then_enables_apis(client, monkeypatch):
+    resp = await client.post("/api/nest/enable", json={})
+    assert resp.status == 400 and "Logga in" in (await resp.json())["error"]
+    client.app["rt"]["google_token"] = "user-token"
+    await client.post("/api/key", json={"key": {"project_id": "proj-9", "client_email": "a", "private_key": "k"}})
+    seen = {}
+
+    async def fake_enable(self, project_id, apis=None):
+        seen["args"] = (project_id, apis)
+
+    monkeypatch.setattr(server.g.GoogleCloud, "enable_apis", fake_enable)
+    assert (await (await client.post("/api/nest/enable", json={})).json()) == {"ok": True, "project_id": "proj-9"}
+    assert seen["args"] == ("proj-9", server.g.NEST_APIS)
