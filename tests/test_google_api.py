@@ -153,3 +153,69 @@ async def test_google_error_message_is_readable(aiohttp_server):
     async with aiohttp.ClientSession() as session:
         with pytest.raises(g.GoogleError, match="403: Permission denied on project"):
             await g.GoogleCloud(session, "tok")._call("GET", str(srv.make_url("/me")))
+
+
+def _rsa_key():
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = private.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    return private, {"client_email": "sa@p.iam.gserviceaccount.com", "private_key": pem.decode(), "private_key_id": "kid1"}
+
+
+def test_signed_jwt_verifies():
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    private, key = _rsa_key()
+    token = g.signed_jwt(key, g.HOMEGRAPH_SCOPE, now=1000)
+    head, claims, sig = token.split(".")
+    pad = lambda s: s + "=" * (-len(s) % 4)  # noqa: E731
+    assert json.loads(base64.urlsafe_b64decode(pad(head))) == {"alg": "RS256", "typ": "JWT", "kid": "kid1"}
+    assert json.loads(base64.urlsafe_b64decode(pad(claims))) == {
+        "iss": "sa@p.iam.gserviceaccount.com", "scope": g.HOMEGRAPH_SCOPE, "aud": g.TOKEN_URL, "iat": 1000, "exp": 4600,
+    }
+    private.public_key().verify(base64.urlsafe_b64decode(pad(sig)), f"{head}.{claims}".encode(), padding.PKCS1v15(), hashes.SHA256())
+
+
+async def test_homegraph_devices_against_fake_google(aiohttp_server, monkeypatch):
+    _, key = _rsa_key()
+    seen = {}
+
+    async def token(request):
+        form = await request.post()
+        seen["grant"] = form["grant_type"]
+        return web.json_response({"access_token": "sa-token"})
+
+    async def sync(request):
+        seen["auth"] = request.headers["Authorization"]
+        body = await request.json()
+        if body["agentUserId"] == "nobody":
+            return web.json_response({"error": {"message": "not found"}}, status=404)
+        return web.json_response({"devices": [
+            {"id": "switch.kaffe", "type": "action.devices.types.OUTLET", "name": {"name": "Kaffe", "nicknames": ["Bryggaren"]}},
+            {"id": "light.kok", "type": "action.devices.types.LIGHT", "name": {"name": "Köket"}, "roomHint": "Kök"},
+        ]})
+
+    app = web.Application()
+    app.router.add_post("/token", token)
+    app.router.add_post("/hg/devices:sync", sync)
+    srv = await aiohttp_server(app)
+    monkeypatch.setattr(g, "HOMEGRAPH", str(srv.make_url("/hg")))
+    key["token_uri"] = str(srv.make_url("/token"))
+    async with aiohttp.ClientSession() as session:
+        access = await g.service_account_token(session, key)
+        devices = await g.homegraph_devices(session, access, "u1")
+        assert await g.homegraph_devices(session, access, "nobody") == []
+    assert seen == {"grant": g.JWT_GRANT, "auth": "Bearer sa-token"}
+    assert devices == [
+        {"id": "switch.kaffe", "name": "Kaffe", "nicknames": ["Bryggaren"], "type": "outlet", "room": ""},
+        {"id": "light.kok", "name": "Köket", "nicknames": [], "type": "light", "room": "Kök"},
+    ]
+
+
+async def test_bad_key_gives_readable_error():
+    async with aiohttp.ClientSession() as session:
+        with pytest.raises(g.GoogleError, match="går inte att använda"):
+            await g.service_account_token(session, {"client_email": "a", "private_key": "not a key"})

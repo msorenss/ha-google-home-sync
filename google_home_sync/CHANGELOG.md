@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- "Sync now" button, and "What Google Home sees right now": the device list straight from Google, with entities Google is missing.
+- Fix: syncing named the app's own Home Assistant user, which Google does not know; it now names each linked Google user.
+- New section "From Google Home to Home Assistant": guides for Matter sharing, Nest (with a button that turns on the APIs) and the Google Assistant SDK, with a status for each.
+
 ## 0.3.0
 
 - Security: signing in again deletes the service account's older keys, so only the newest key works.

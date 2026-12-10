@@ -75,18 +75,41 @@ def _oauth_client() -> tuple[str, str]:
     return (opts.get("google_oauth_client_id") or "").strip(), (opts.get("google_oauth_client_secret") or "").strip()
 
 
-def _google_linked() -> bool:
-    """True once a Google account has linked to Home Assistant (step 3 and 4 are done).
+def _linked_agent_users() -> list[str]:
+    """The Google users linked to Home Assistant (empty until step 3 and 4 are done).
 
-    Home Assistant's google_assistant integration stores each linked Google user in
+    Home Assistant's google_assistant integration stores each linked Google user's agent user id in
     .storage/google_assistant as soon as Google sends its first SYNC request.
     """
     try:
         with open(os.path.join(CONFIG_DIR, ".storage", "google_assistant"), encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, ValueError):
-        return False
-    return bool(((data or {}).get("data") or {}).get("agent_user_ids"))
+        return []
+    users = ((data or {}).get("data") or {}).get("agent_user_ids") or {}
+    return sorted(users) if isinstance(users, dict) else []
+
+
+def _load_key() -> dict | None:
+    for folder in (CONFIG_DIR, st.DATA_DIR):
+        try:
+            with open(os.path.join(folder, cw.SUBDIR, cw.KEY_NAME), encoding="utf-8") as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+async def _request_sync(ha: HomeAssistant) -> bool:
+    """Ask Google to sync every linked user. Returns False if nobody is linked yet.
+
+    The service must name the user: called without agent_user_id it would use the app's own
+    Supervisor user, which Google does not know.
+    """
+    users = _linked_agent_users()
+    for user in users:
+        await ha.call_service("google_assistant", "request_sync", {"agent_user_id": user})
+    return bool(users)
 
 
 async def index(request: web.Request) -> web.FileResponse:
@@ -101,9 +124,10 @@ async def status(request: web.Request) -> web.Response:
     try:
         cfg = await ha.config()
         external_url = (cfg.get("external_url") or "").rstrip("/")
-        ga_loaded = "google_assistant" in cfg.get("components", [])
+        components = {c.split(".", 1)[0] for c in cfg.get("components", [])}
     except (HAError, aiohttp.ClientError):
-        external_url, ga_loaded = "", False
+        external_url, components = "", set()
+    ga_loaded = "google_assistant" in components
     return web.json_response(
         {
             "external_url": external_url,
@@ -115,7 +139,8 @@ async def status(request: web.Request) -> web.Response:
             "oauth_configured": bool(client_id),
             "oauth_client_id": client_id,
             "ga_loaded": ga_loaded,
-            "google_linked": _google_linked(),
+            "google_linked": bool(_linked_agent_users()),
+            "components": {d: d in components for d in ("nest", "matter", "google_assistant_sdk")},
             "settings": {k: s[k] for k in ("domains", "entities", "report_state", "secure_devices_pin", "use_ha_aliases")},
             "supported_domains": cw.SUPPORTED_DOMAINS,
         }
@@ -288,15 +313,48 @@ async def apply(request: web.Request) -> web.Response:
     if include_added or not await ha.ga_loaded():
         return web.json_response({"ok": True, "restart_required": True})
 
+    # reload re-reads the YAML and syncs every linked user itself.
     await ha.call_service("google_assistant", "reload")
-    synced = True
-    try:
-        await ha.call_service("google_assistant", "request_sync")
-    except HAError as err:
-        # Fails until the Google Home app has been linked once; the YAML is still applied.
-        LOG.info("request_sync failed: %s", err)
-        synced = False
-    return web.json_response({"ok": True, "restart_required": False, "synced": synced})
+    return web.json_response({"ok": True, "restart_required": False, "synced": bool(_linked_agent_users())})
+
+
+async def sync_now(request: web.Request) -> web.Response:
+    """The "Sync now" button: Google fetches the device list from Home Assistant again."""
+    ha: HomeAssistant = request.app["ha"]
+    if not await ha.ga_loaded():
+        return _error("Google-kopplingen är inte inläst i Home Assistant än. Tryck Spara och synka och starta om.")
+    if not await _request_sync(ha):
+        return _error("Inget Google-konto är länkat än. Länka i Google Home-appen först (steg 4).")
+    return web.json_response({"ok": True})
+
+
+async def google_devices(request: web.Request) -> web.Response:
+    """What Google Home has right now, straight from HomeGraph, with the app's own key."""
+    users = _linked_agent_users()
+    if not users:
+        return web.json_response({"linked": False, "devices": []})
+    key = _load_key()
+    if not key:
+        return _error("Nyckeln till Google-projektet saknas.")
+    token = await g.service_account_token(request.app["http"], key)
+    devices: dict[str, dict] = {}
+    for user in users:
+        for device in await g.homegraph_devices(request.app["http"], token, user):
+            devices.setdefault(device["id"], device)
+    return web.json_response({"linked": True, "devices": list(devices.values())})
+
+
+async def nest_enable(request: web.Request) -> web.Response:
+    """Turn on the APIs Home Assistant's Nest integration needs, in the app's Google project."""
+    token = request.app["rt"].get("google_token")
+    if not token:
+        return _error("Logga in med Google i steg 2 först (inloggningen gäller tills appen startas om).")
+    s = st.load()
+    project_id = ((await request.json()).get("project_id") or s["project_id"]).strip()
+    if not project_id:
+        return _error("Inget Google-projekt valt än.")
+    await g.GoogleCloud(request.app["http"], token).enable_apis(project_id, g.NEST_APIS)
+    return web.json_response({"ok": True, "project_id": project_id})
 
 
 async def restart(request: web.Request) -> web.Response:
@@ -326,6 +384,9 @@ ROUTES = {
     ("POST", "/api/settings"): save_settings,
     ("POST", "/api/apply"): apply,
     ("POST", "/api/restart"): restart,
+    ("POST", "/api/sync"): sync_now,
+    ("GET", "/api/google/devices"): google_devices,
+    ("POST", "/api/nest/enable"): nest_enable,
 }
 
 

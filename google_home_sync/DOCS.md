@@ -116,6 +116,34 @@ Later changes: tick or untick in the app and select **Save and sync**. No restar
 The Developer Console and linking steps turn green in the app once Google has linked: Home Assistant records the Google
 account the first time Google syncs. Reload the page after linking.
 
+### Check what Google sees
+
+**What Google Home sees right now**, under the entity list, fetches the device list straight from
+Google (HomeGraph) with the app's key. Entities that Google has are marked **in Google** in the list,
+and the app tells you if a shared entity is missing there. **Sync now** asks Google to fetch the list
+from Home Assistant again, without changing anything.
+
+## From Google Home to Home Assistant
+
+Google has no API that hands out every device in Google Home, so this direction goes through
+Home Assistant's own integrations. The app's section **From Google Home to Home Assistant** shows
+the steps with your values, and a green mark when the integration is running:
+
+- **Matter** (recommended): devices with the Matter logo can be shared from the Google Home app to
+  Home Assistant and work in both, locally. Add the Matter integration, install the Home Assistant
+  app on your Android phone, then in the Google Home app open the device → Settings →
+  Linked Matter apps & services → Home Assistant.
+- **Nest** (thermostats, cameras, doorbells, smoke alarms): through Google's Smart Device Management
+  API, which costs a one-time USD 5 for Device Access. **Turn on the APIs** enables Smart Device
+  Management, Pub/Sub and Google Assistant API in the app's project (sign in with Google first). You
+  still create a **Web application** OAuth client with redirect URI
+  `https://my.home-assistant.io/redirect/oauth`, set the Audience to **In production** (in Testing,
+  Nest signs you out every 7 days), create the Device Access project and add the Nest integration.
+  See the [Nest integration docs](https://www.home-assistant.io/integrations/nest/).
+- **Google Assistant SDK**: for devices that only exist in Google Home. Home Assistant sends text
+  commands to Google Assistant (`google_assistant_sdk.send_text_command`) and can broadcast to
+  Nest speakers, but does not see their state.
+
 ## Rooms
 
 Home Assistant sends each entity's **area** to Google as the suggested room, so a light in the area
@@ -147,6 +175,7 @@ The selection is copied when you press the button; it does not follow later chan
 | `/api/google_assistant` does not load at all | Google cannot reach Home Assistant either. Check DuckDNS, port forwarding and the certificate. |
 | "Could not reach [test] …" in the Google Home app | Usually the 404 above. If the address answers 405, turn on debug logging (below) and link again. |
 | Devices don't update in Google | HomeGraph API is off, or the key is missing. Sign in again and select **Prepare project**. |
+| An entity is shared but missing in **What Google Home sees** | Select **Sync now**. If it is still missing, its domain or device class may not be supported by Google. |
 
 Debug logging, in `configuration.yaml`:
 

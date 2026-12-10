@@ -31,6 +31,14 @@ IAM = "https://iam.googleapis.com/v1"
 
 SERVICE_ACCOUNT_ID = "ha-google-home-sync"
 REQUIRED_APIS = ["homegraph.googleapis.com", "iam.googleapis.com"]
+# What Home Assistant's Nest and Google Assistant SDK integrations need in the same project
+# (Google Home -> Home Assistant).
+NEST_APIS = ["smartdevicemanagement.googleapis.com", "pubsub.googleapis.com", "embeddedassistant.googleapis.com"]
+
+HOMEGRAPH = "https://homegraph.googleapis.com/v1"
+HOMEGRAPH_SCOPE = "https://www.googleapis.com/auth/homegraph"
+JWT_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer"
+DEVICE_TYPE_PREFIX = "action.devices.types."
 # Earlier versions (0.1.x-0.2.x) granted this role on the whole project. HomeGraph does not need it,
 # and it would let the key act as any service account in the project, so the setup now removes it.
 TOKEN_CREATOR_ROLE = "roles/iam.serviceAccountTokenCreator"
@@ -141,9 +149,11 @@ class GoogleCloud:
             if not token:
                 return sorted(projects, key=lambda p: p["id"])
 
-    async def enable_apis(self, project_id: str) -> None:
+    async def enable_apis(self, project_id: str, apis: list[str] | None = None) -> None:
         _, op = await self._call(
-            "POST", f"{SERVICE_USAGE}/projects/{project_id}/services:batchEnable", {"serviceIds": REQUIRED_APIS}
+            "POST",
+            f"{SERVICE_USAGE}/projects/{project_id}/services:batchEnable",
+            {"serviceIds": apis or REQUIRED_APIS},
         )
         await self._wait(op, SERVICE_USAGE)
 
@@ -241,3 +251,68 @@ class GoogleCloud:
         except GoogleError as err:
             LOG.warning("Could not check the IAM policy of %s: %s", project_id, err)
         return key
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def signed_jwt(key: dict, scope: str, now: float | None = None) -> str:
+    """A service account JWT for Google's token endpoint (RS256)."""
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    now = int(now if now is not None else time.time())
+    header = {"alg": "RS256", "typ": "JWT"}
+    if key.get("private_key_id"):
+        header["kid"] = key["private_key_id"]
+    claims = {
+        "iss": key["client_email"],
+        "scope": scope,
+        "aud": key.get("token_uri") or TOKEN_URL,
+        "iat": now,
+        "exp": now + 3600,
+    }
+    signing_input = f"{_b64url(json.dumps(header).encode())}.{_b64url(json.dumps(claims).encode())}"
+    private_key = serialization.load_pem_private_key(key["private_key"].encode(), password=None)
+    signature = private_key.sign(signing_input.encode(), padding.PKCS1v15(), hashes.SHA256())
+    return f"{signing_input}.{_b64url(signature)}"
+
+
+async def service_account_token(session: aiohttp.ClientSession, key: dict, scope: str = HOMEGRAPH_SCOPE) -> str:
+    try:
+        assertion = signed_jwt(key, scope)
+    except (KeyError, ValueError, TypeError) as err:
+        raise GoogleError(f"Nyckeln till Google-projektet går inte att använda: {err}") from err
+    async with session.post(key.get("token_uri") or TOKEN_URL, data={"grant_type": JWT_GRANT, "assertion": assertion}) as resp:
+        body = await resp.json(content_type=None)
+        if resp.status != 200:
+            raise GoogleError(f"Google godkände inte nyckeln ({body.get('error')}: {body.get('error_description', '')})")
+        return body["access_token"]
+
+
+async def homegraph_devices(session: aiohttp.ClientSession, access_token: str, agent_user_id: str) -> list[dict]:
+    """The devices Google Home has for one linked Home Assistant user, simplified for the page."""
+    payload = {"requestId": secrets.token_hex(8), "agentUserId": agent_user_id}
+    headers = {"Authorization": f"Bearer {access_token}"}
+    async with session.post(f"{HOMEGRAPH}/devices:sync", json=payload, headers=headers) as resp:
+        text = await resp.text()
+        body = json.loads(text) if text else {}
+        if resp.status == 404:
+            return []  # Google has no devices for this user (not linked, or unlinked since)
+        if resp.status != 200:
+            message = body.get("error", {}).get("message") if isinstance(body.get("error"), dict) else text
+            raise GoogleError(f"HomeGraph svarade {resp.status}: {message}")
+    devices = []
+    for device in body.get("devices", []):
+        name = device.get("name") or {}
+        devices.append(
+            {
+                "id": device.get("id", ""),
+                "name": name.get("name") or (name.get("defaultNames") or [""])[0],
+                "nicknames": name.get("nicknames") or [],
+                "type": (device.get("type") or "").removeprefix(DEVICE_TYPE_PREFIX).lower(),
+                "room": device.get("roomHint", ""),
+            }
+        )
+    return sorted(devices, key=lambda d: (d["room"].lower(), d["name"].lower()))

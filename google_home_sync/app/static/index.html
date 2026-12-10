@@ -54,6 +54,8 @@
   .sticky { position: sticky; bottom: 0; background: var(--card); padding-top: 12px; display: flex; gap: 8px; align-items: center; }
   details summary { cursor: pointer; color: var(--accent); }
   ol.steps { padding-left: 20px; margin: 6px 0; }
+  .in-google { font-size: 11px; color: var(--ok); }
+  .gh-list td { font-size: 14px; }
 </style>
 </head>
 <body>
@@ -141,11 +143,64 @@
       <div class="row"><label for="pin" style="min-width:220px">PIN för lås och garageportar</label><input type="password" id="pin" placeholder="Tomt = de kan inte öppnas via Google"></div>
     </details>
 
+    <details id="google-view">
+      <summary>Vad Google Home ser just nu</summary>
+      <p class="muted" id="google-view-info">Hämtar listan från Google…</p>
+      <table class="gh-list"><tbody id="google-rows"></tbody></table>
+    </details>
+
     <div class="sticky">
       <button class="primary" id="btn-apply">Spara och synka</button>
+      <button id="btn-sync" title="Be Google hämta enhetslistan från Home Assistant igen">Synka nu</button>
       <span class="muted" id="dirty"></span>
     </div>
     <div class="msg" id="apply-msg"></div>
+  </section>
+
+  <section class="card" id="g2ha">
+    <h2>Från Google Home till Home Assistant</h2>
+    <p class="muted">Google har inget API som lämnar ut alla enheter i Google Home. Det här är de tre vägarna som finns, alla via Home Assistants egna integrationer. Välj det som passar dina enheter.</p>
+
+    <div class="step" id="g-matter">
+      <div class="step-head"><span class="dot">M</span>Matter-enheter (rekommenderas, gratis och lokalt)</div>
+      <div class="step-body">
+        <p>Enheter med Matter-logga kan delas från Google Home till Home Assistant och styras av båda samtidigt, utan moln.</p>
+        <ol class="steps">
+          <li>Lägg till <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=matter" target="_blank" rel="noopener">Matter-integrationen</a> i Home Assistant (Matter-servern installeras automatiskt).</li>
+          <li>Installera Home Assistant-appen på din Android-telefon och logga in.</li>
+          <li>I Google Home-appen: öppna enheten → <strong>Inställningar</strong> → <strong>Länkade Matter-appar och tjänster</strong> → <strong>Länka appar och tjänster</strong> → <strong>Home Assistant</strong>.</li>
+        </ol>
+        <p class="muted" id="g-matter-status"></p>
+      </div>
+    </div>
+
+    <div class="step" id="g-nest">
+      <div class="step-head"><span class="dot">N</span>Nest-enheter: termostat, kameror, dörrklocka, rökvarnare</div>
+      <div class="step-body">
+        <p>Via Googles Smart Device Management API. Google tar en engångsavgift på 5 USD för Device Access. Använd samma Google-projekt som ovan: <code id="nest-project">–</code>.</p>
+        <ol class="steps">
+          <li>Aktivera API:erna i projektet (Smart Device Management, Pub/Sub och Google Assistant). Kräver att du har loggat in i steg 2 sedan appen startade.
+            <div class="row"><button id="btn-nest">Aktivera API:erna</button></div></li>
+          <li>I <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Google Auth Platform → Clients</a>: skapa en till klient av typen <strong>Web application</strong> med redirect URI <span id="nest-redirect"></span>. Under <strong>Audience</strong>, sätt status till <strong>In production</strong>, annars loggas Nest ut var 7:e dag.</li>
+          <li>Betala och skapa ett projekt i <a href="https://console.nest.google.com/device-access" target="_blank" rel="noopener">Device Access Console</a> med Client ID från Web-klienten. Lämna <em>Enable events</em> av. Kopiera Device Access Project ID.</li>
+          <li>Lägg till <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=nest" target="_blank" rel="noopener">Nest-integrationen</a> i Home Assistant. Ange Web-klientens ID och secret, projekt-ID:t ovan och Device Access Project ID. Låt Home Assistant skapa topic och prenumeration.</li>
+        </ol>
+        <p class="muted" id="g-nest-status"></p>
+      </div>
+    </div>
+
+    <div class="step" id="g-sdk">
+      <div class="step-head"><span class="dot">A</span>Allt annat: skicka kommandon till Google Assistant</div>
+      <div class="step-body">
+        <p>Enheter som bara finns i Google Home (t.ex. molnkopplade märken) kan styras från Home Assistant genom att skicka textkommandon till Google Assistant, och du kan göra utrop i Nest-högtalarna. Du ser inte deras status i Home Assistant.</p>
+        <ol class="steps">
+          <li>Tryck <strong>Aktivera API:erna</strong> under Nest ovan (det aktiverar Google Assistant API också) och använd samma Web-klient som för Nest.</li>
+          <li>Lägg till <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=google_assistant_sdk" target="_blank" rel="noopener">Google Assistant SDK-integrationen</a>. Använd sedan tjänsten <code>google_assistant_sdk.send_text_command</code> i skript och automationer.</li>
+        </ol>
+        <p class="muted" id="g-sdk-status"></p>
+      </div>
+    </div>
+    <div class="msg" id="g2ha-msg"></div>
   </section>
 </main>
 
@@ -153,6 +208,7 @@
 const $ = (id) => document.getElementById(id);
 let status = null;
 let allEntities = [];
+let googleIds = null;  // entity ids Google Home has, once fetched
 let settings = { domains: [], entities: {}, report_state: true, secure_devices_pin: "" };
 
 async function api(path, opts = {}) {
@@ -241,11 +297,42 @@ function renderSetup() {
       ? "Väntar på länkningen. När du har länkat i Google Home-appen blir steg 3 och 4 gröna (ladda om sidan)."
       : "Inte länkat än.";
 
+  renderGoogleToHa();
+
   if (!status.config_dir_ok) show($("setup-msg"), "Appen hittar inte Home Assistants configuration.yaml. Uppdatera eller installera om appen.", "err");
   const ready = urlOk && keyDone && status.ga_loaded && status.google_linked;
   $("headline").textContent = ready
     ? `Aktiv. Projekt ${status.project_id}.`
     : "Gör klart stegen nedan en gång. Därefter hanterar du allt i listan längre ner.";
+}
+
+function renderGoogleToHa() {
+  const c = status.components || {};
+  const mark = (id, on, text) => { markDone(id, on); $(id + "-status").textContent = on ? text : ""; };
+  mark("g-matter", c.matter, "Matter-integrationen är igång i Home Assistant.");
+  mark("g-nest", c.nest, "Nest-integrationen är igång i Home Assistant.");
+  mark("g-sdk", c.google_assistant_sdk, "Google Assistant SDK är igång i Home Assistant.");
+  $("nest-project").textContent = status.project_id || "–";
+  $("nest-redirect").innerHTML = copyable("https://my.home-assistant.io/redirect/oauth");
+}
+
+async function loadGoogleView() {
+  $("google-view-info").textContent = "Hämtar listan från Google…";
+  $("google-rows").innerHTML = "";
+  try {
+    const res = await api("google/devices");
+    if (!res.linked) { $("google-view-info").textContent = "Inget Google-konto är länkat än (steg 4)."; return; }
+    googleIds = new Set(res.devices.map((d) => d.id));
+    const names = Object.fromEntries(allEntities.map((e) => [e.entity_id, e]));
+    const missing = allEntities.filter((e) => isExposed(e) && !googleIds.has(e.entity_id)).length;
+    $("google-view-info").textContent = `Google har ${res.devices.length} enheter från Home Assistant.` +
+      (missing ? ` ${missing === 1 ? "1 delad entitet saknas" : missing + " delade entiteter saknas"} där: tryck Spara och synka eller Synka nu.` : "");
+    $("google-rows").innerHTML = res.devices.map((d) => `<tr>
+      <td>${esc(d.name)}${d.nicknames.length ? `<br><span class="domain">${esc(d.nicknames.join(", "))}</span>` : ""}</td>
+      <td class="domain">${esc(d.id)}${names[d.id] ? "" : " (finns inte längre i HA)"}</td>
+      <td>${esc(d.type)}</td><td>${esc(d.room)}</td></tr>`).join("");
+    renderRows();
+  } catch (err) { $("google-view-info").textContent = "Kunde inte hämta listan: " + err.message; }
 }
 
 function exposedByDomain(e) { return settings.domains.includes(e.domain); }
@@ -280,7 +367,7 @@ function renderRows() {
     const override = s.expose === true || s.expose === false;
     html.push(`<tr data-id="${esc(e.entity_id)}">
       <td><input type="checkbox" data-f="expose" ${on ? "checked" : ""}></td>
-      <td>${esc(e.name)}<br><span class="domain">${esc(e.entity_id)}</span>${e.assist ? ' <span class="override">Assist</span>' : ""}${override ? ' <span class="override">eget val</span>' : ""}</td>
+      <td>${esc(e.name)}<br><span class="domain">${esc(e.entity_id)}</span>${googleIds && googleIds.has(e.entity_id) ? ' <span class="in-google">i Google</span>' : ""}${e.assist ? ' <span class="override">Assist</span>' : ""}${override ? ' <span class="override">eget val</span>' : ""}</td>
       <td><input type="text" data-f="name" value="${esc(s.name)}" placeholder="${esc(e.name)}"></td>
       <td><input type="text" data-f="aliases" value="${esc((s.aliases || []).join(", "))}" placeholder="${settings.use_ha_aliases ? esc((e.ha_aliases || []).join(", ")) : ""}"></td>
       <td><input type="text" data-f="room" value="${esc(s.room)}" placeholder="${esc(e.area)}"></td>
@@ -335,6 +422,28 @@ $("btn-assist").addEventListener("click", () => {
   show($("apply-msg"), `Valde de ${assist.length} entiteter som Assist ser. Tryck Spara och synka för att använda urvalet, eller ladda om sidan för att ångra.`, "ok");
 });
 $("only-exposed").addEventListener("change", renderRows);
+
+$("google-view").addEventListener("toggle", () => { if ($("google-view").open) loadGoogleView(); });
+
+$("btn-sync").addEventListener("click", async () => {
+  $("btn-sync").disabled = true;
+  try {
+    await api("sync", { body: {} });
+    show($("apply-msg"), "Google hämtar enhetslistan igen. Det tar några sekunder.", "ok");
+    if ($("google-view").open) setTimeout(loadGoogleView, 5000);
+  } catch (err) { show($("apply-msg"), err.message, "err"); }
+  $("btn-sync").disabled = false;
+});
+
+$("btn-nest").addEventListener("click", async () => {
+  $("btn-nest").disabled = true;
+  show($("g2ha-msg"), "Aktiverar API:erna…", "warn");
+  try {
+    const res = await api("nest/enable", { body: {} });
+    show($("g2ha-msg"), `API:erna är aktiverade i ${res.project_id}. Fortsätt med steg 2.`, "ok");
+  } catch (err) { show($("g2ha-msg"), err.message, "err"); }
+  $("btn-nest").disabled = false;
+});
 
 $("btn-oauth").addEventListener("click", async () => {
   try {
