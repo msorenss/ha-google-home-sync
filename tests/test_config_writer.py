@@ -78,10 +78,17 @@ def test_write_service_account_validates_and_restricts(tmp_path):
     assert cw.has_service_account(str(tmp_path))
 
 
-def test_ha_aliases_are_merged_without_duplicates():
-    cfg = cw.build_config("p", ["light"], {"light.a": {"aliases": ["Lampan"]}}, ha_aliases={"light.a": ["Lampan", "Taket"], "light.b": ["Bordet"]})
-    assert cfg["entity_config"]["light.a"]["aliases"] == ["Lampan", "Taket"]
-    assert cfg["entity_config"]["light.b"] == {"aliases": ["Bordet"]}
+def test_ha_aliases_are_left_to_home_assistant():
+    # Home Assistant sends registry aliases itself; only extra aliases go in the YAML, without repeats.
+    cfg = cw.build_config(
+        "p",
+        ["light"],
+        {"light.a": {"aliases": ["lampan", "Fönstret", "Fönstret"]}},
+        ha_aliases={"light.a": ["Lampan", "Taket"], "light.b": ["Bordet"]},
+    )
+    assert cfg["entity_config"] == {"light.a": {"aliases": ["Fönstret"]}}
+    only_ha = cw.build_config("p", ["light"], {"light.a": {"aliases": ["Taket"]}}, ha_aliases={"light.a": ["Taket"]})
+    assert "entity_config" not in only_ha
 
 
 def test_finds_google_assistant_in_packages_and_split_files(tmp_path):

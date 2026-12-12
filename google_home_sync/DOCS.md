@@ -156,8 +156,10 @@ Home Assistant later does not move it in Google.
 Google Home and Assist (which Voice PE uses) run side by side without conflicts: a light can be
 switched by "Hey Google" and by Voice PE. The app keeps them consistent:
 
-- **Aliases**: aliases you set on an entity in Home Assistant (the ones Assist understands) are sent
-  to Google too. Turn it off under **More settings** if you want separate aliases.
+- **Aliases**: aliases you set on an entity in Home Assistant (**Settings → Entities → the entity →
+  ⚙ → Voice assistants → Aliases**, the ones Assist understands) are sent to Google by Home Assistant
+  itself. The app shows them as labels in the entity list. The alias field in the app adds extra
+  aliases for Google only. After changing aliases in Home Assistant, say "Hey Google, sync my devices".
 - **Same selection as Assist**: the button above the entity list picks exactly the entities that
   are exposed to Assist (**Settings → Voice assistants → Expose**). Select **Save and sync** to use it.
 - Entities exposed to Assist are marked **Assist** in the list.
