@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.4
+
+- Aliases set in Home Assistant now always reach Google as they are now: Home Assistant sends them itself on every sync, so the app no longer copies them into its file (where they were listed twice and did not follow later changes).
+- The entity list shows each entity's Home Assistant aliases as labels, and the search finds them. The alias field is for extra aliases for Google only.
+- The "Send aliases from Home Assistant" setting is gone, since Home Assistant always sends them.
+
 ## 0.4.3
 
 - The link check also tries requestSync, the call Home Assistant itself makes, and shows Google's exact answer for each account, with the project and key it used.

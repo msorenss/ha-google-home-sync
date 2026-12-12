@@ -120,7 +120,7 @@ async def test_full_apply_flow(client):
     assert "google_assistant: !include google_home_sync/google_assistant.yaml" in (client.config_dir / "configuration.yaml").read_text()
     written = (client.config_dir / "google_home_sync" / "google_assistant.yaml").read_text()
     assert "project_id: proj-1" in written and "Kaffet" in written
-    assert "Taklampan" in written  # alias from Home Assistant, as Assist uses it
+    assert "Taklampan" not in written  # Home Assistant sends its own aliases to Google itself
 
     # After the restart Home Assistant has loaded google_assistant: apply reloads and syncs.
     client.components["list"].append("google_assistant")

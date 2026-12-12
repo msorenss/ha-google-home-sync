@@ -102,14 +102,15 @@ def build_config(
     if secure_devices_pin:
         config["secure_devices_pin"] = str(secure_devices_pin)
 
-    # Aliases set in Home Assistant (the ones Assist and Voice PE use) are added to Google's aliases.
+    # Home Assistant sends the aliases set on an entity in its own registry (the ones Assist uses) to
+    # Google by itself, on every sync. Copying them here would freeze them and list each one twice, so
+    # entity_config only carries the extra, Google-only aliases, minus any that Home Assistant already sends.
     ha_aliases = ha_aliases or {}
     entity_config: dict = {}
-    for entity_id in sorted(set(entities) | set(ha_aliases)):
+    for entity_id in sorted(entities):
         setting = EntitySetting.from_dict(entities.get(entity_id) or {})
-        for alias in ha_aliases.get(entity_id, []):
-            if alias.strip() and alias.strip() not in setting.aliases:
-                setting.aliases.append(alias.strip())
+        own = {a.casefold() for a in ha_aliases.get(entity_id, [])}
+        setting.aliases = [a for a in dict.fromkeys(setting.aliases) if a.casefold() not in own]
         if setting.is_empty():
             continue
         domain = entity_id.split(".", 1)[0]

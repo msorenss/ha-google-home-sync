@@ -147,7 +147,7 @@ async def status(request: web.Request) -> web.Response:
             "ga_loaded": ga_loaded,
             "google_linked": bool(_linked_agent_users()),
             "components": {d: d in components for d in ("nest", "matter", "google_assistant_sdk")},
-            "settings": {k: s[k] for k in ("domains", "entities", "report_state", "secure_devices_pin", "use_ha_aliases")},
+            "settings": {k: s[k] for k in ("domains", "entities", "report_state", "secure_devices_pin")},
             "supported_domains": cw.SUPPORTED_DOMAINS,
         }
     )
@@ -273,8 +273,6 @@ async def save_settings(request: web.Request) -> web.Response:
         s["entities"] = cleaned
     if "report_state" in body:
         s["report_state"] = bool(body["report_state"])
-    if "use_ha_aliases" in body:
-        s["use_ha_aliases"] = bool(body["use_ha_aliases"])
     if "secure_devices_pin" in body:
         s["secure_devices_pin"] = str(body["secure_devices_pin"] or "").strip()
     st.save(s)
@@ -291,9 +289,11 @@ async def apply(request: web.Request) -> web.Response:
         return _error(f"Hittar inte Home Assistants configuration.yaml i {CONFIG_DIR}. Installera om appen och försök igen.")
     if not _has_key():
         return _error("Nyckeln till Google-projektet saknas. Gör klart inloggningssteget först.")
-    ha_aliases = {}
-    if s["use_ha_aliases"]:
+    # Only to leave out Google-only aliases that Home Assistant already sends itself.
+    try:
         ha_aliases = {e["entity_id"]: e["ha_aliases"] for e in await ha.entities() if e.get("ha_aliases")}
+    except (HAError, aiohttp.ClientError):
+        ha_aliases = {}
     config = cw.build_config(
         s["project_id"], s["domains"], s["entities"], s["report_state"], s["secure_devices_pin"], ha_aliases
     )
