@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -23,6 +24,9 @@ STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 INGRESS_IP = "172.30.32.2"
 ALLOW_ANY_CLIENT = os.environ.get("ALLOW_ANY_CLIENT") == "1"
 LOGIN_TTL = 15 * 60
+# The choices for automatic sync, in minutes; 0 turns it off.
+SYNC_INTERVALS = (0, 15, 30, 60, 180, 360, 720, 1440)
+AUTO_SYNC_TICK = 60
 
 
 def _error(message: str, status: int = 400) -> web.Response:
@@ -147,8 +151,10 @@ async def status(request: web.Request) -> web.Response:
             "ga_loaded": ga_loaded,
             "google_linked": bool(_linked_agent_users()),
             "components": {d: d in components for d in ("nest", "matter", "google_assistant_sdk")},
-            "settings": {k: s[k] for k in ("domains", "entities", "report_state", "secure_devices_pin")},
+            "settings": {k: s[k] for k in ("domains", "entities", "report_state", "secure_devices_pin", "sync_interval")},
             "supported_domains": cw.SUPPORTED_DOMAINS,
+            "sync_intervals": SYNC_INTERVALS,
+            "auto_sync": app["rt"].get("auto_sync"),
         }
     )
 
@@ -275,6 +281,17 @@ async def save_settings(request: web.Request) -> web.Response:
         s["report_state"] = bool(body["report_state"])
     if "secure_devices_pin" in body:
         s["secure_devices_pin"] = str(body["secure_devices_pin"] or "").strip()
+    if "sync_interval" in body:
+        try:
+            minutes = int(body["sync_interval"] or 0)
+        except (TypeError, ValueError):
+            minutes = -1
+        if minutes not in SYNC_INTERVALS:
+            return _error("Ogiltigt synkintervall.")
+        if minutes != s["sync_interval"]:
+            # Count the new interval from now, not from the last automatic sync.
+            request.app["rt"]["last_auto_sync"] = time.time()
+        s["sync_interval"] = minutes
     st.save(s)
     return web.json_response({"ok": True})
 
@@ -429,12 +446,52 @@ async def restart(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+async def auto_sync_once(app: web.Application, now: float | None = None) -> bool:
+    """Ask Google to sync if the chosen interval has passed. Returns True if it asked.
+
+    The result is kept in memory and shown in the app. Home Assistant syncs by itself on every
+    restart and reload, so the first automatic sync comes one interval after the app started.
+    """
+    now = time.time() if now is None else now
+    minutes = st.load().get("sync_interval") or 0
+    rt = app["rt"]
+    if not minutes or now - rt.setdefault("last_auto_sync", now) < minutes * 60:
+        return False
+    rt["last_auto_sync"] = now
+    ha: HomeAssistant = app["ha"]
+    try:
+        if not await ha.ga_loaded():
+            ok, message = False, "Google-kopplingen är inte inläst i Home Assistant."
+        elif not await _request_sync(ha):
+            ok, message = False, "Inget Google-konto är länkat än."
+        else:
+            ok, message = True, ""
+    except (HAError, aiohttp.ClientError) as err:
+        ok, message = False, str(err)
+    if not ok:
+        LOG.warning("Automatic sync skipped: %s", message)
+    rt["auto_sync"] = {"time": now, "ok": ok, "message": message}
+    return True
+
+
+async def _auto_sync_loop(app: web.Application) -> None:
+    while True:
+        await asyncio.sleep(AUTO_SYNC_TICK)
+        try:
+            await auto_sync_once(app)
+        except Exception:  # never let one bad round stop the loop
+            LOG.exception("Automatic sync failed")
+
+
 async def _startup(app: web.Application) -> None:
     app["http"] = aiohttp.ClientSession()
     app["ha"] = HomeAssistant(app["http"])
+    app["rt"]["last_auto_sync"] = time.time()
+    app["auto_sync_task"] = asyncio.create_task(_auto_sync_loop(app))
 
 
 async def _cleanup(app: web.Application) -> None:
+    app["auto_sync_task"].cancel()
     await app["http"].close()
 
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- The entity list is grouped by domain, and every group starts collapsed with a count of what is shared. When you open a group, the shared entities come first. A search opens the groups with matches, and "Expand all" / "Collapse all" open or close every group.
+- Automatic sync: under "More settings" you can have the app ask Google to fetch the device list again every 15 minutes up to once a day (off by default). The time and result of the last automatic sync is shown there.
+
 ## 0.4.4
 
 - Aliases set in Home Assistant now always reach Google as they are now: Home Assistant sends them itself on every sync, so the app no longer copies them into its file (where they were listed twice and did not follow later changes).

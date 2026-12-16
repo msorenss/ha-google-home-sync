@@ -112,6 +112,8 @@ Google has no API for this step, so it is done by hand. The app shows every valu
    phone's home screen first, or the sign-in opens the wrong app.
 
 Later changes: tick or untick in the app and select **Save and sync**. No restart is needed.
+The entity list is grouped by domain and starts collapsed; select a domain to open it. Shared
+entities are listed first.
 
 The Developer Console and linking steps turn green in the app once Google has linked: Home Assistant records the Google
 account the first time Google syncs. Reload the page after linking.
@@ -122,6 +124,11 @@ account the first time Google syncs. Reload the page after linking.
 Google (HomeGraph) with the app's key. Entities that Google has are marked **in Google** in the list,
 and the app tells you if a shared entity is missing there. **Sync now** asks Google to fetch the list
 from Home Assistant again, without changing anything.
+
+To sync on a schedule, open **More settings** and pick an interval under **Sync the device list
+automatically** (off, every 15 minutes up to once a day), then select **Save and sync**. This only
+matters for the device list (new entities, names, aliases, rooms): states already reach Google
+right away with **Report changes to Google**. The last automatic sync and its result are shown there.
 
 ## From Google Home to Home Assistant
 

@@ -58,6 +58,11 @@
   ol.steps { padding-left: 20px; margin: 6px 0; }
   .in-google { font-size: 11px; color: var(--ok); }
   .gh-list td { font-size: 14px; }
+  tr.group td { background: var(--bg); cursor: pointer; user-select: none; font-weight: 600; }
+  tr.group:hover td { background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
+  tr.group .arrow { display: inline-block; width: 1em; transition: transform .15s; color: var(--muted); }
+  tr.group.open .arrow { transform: rotate(90deg); }
+  tr.group .muted { font-weight: 400; font-size: 13px; margin-left: 8px; }
 </style>
 </head>
 <body>
@@ -134,6 +139,7 @@
       <label><input type="checkbox" id="only-exposed"> Visa bara delade</label>
       <button id="btn-assist" title="Dela exakt de entiteter som är exponerade för Assist och Voice PE">Samma urval som Assist</button>
     </div>
+    <div class="row"><button id="btn-expand">Fäll ut alla</button><button id="btn-collapse">Fäll ihop alla</button><span class="muted">Klicka på en domän för att se dess entiteter. De som delas står först.</span></div>
     <p class="muted">Alias du har satt i Home Assistant (samma som Assist och Voice PE använder) visas som etiketter och skickas till Google automatiskt. Ändrar du dem i Home Assistant senare: säg "Hey Google, synka mina enheter".</p>
     <table>
       <thead><tr><th style="width:40px">Delas</th><th>Entitet</th><th>Namn i Google</th><th title="Alias du satt i Home Assistant skickas alltid. Här kan du lägga till extra alias bara för Google, med komma emellan.">Alias</th><th>Rum</th></tr></thead>
@@ -145,6 +151,8 @@
       <summary>Fler inställningar</summary>
       <div class="row"><label><input type="checkbox" id="report-state"> Rapportera ändringar direkt till Google (rekommenderas)</label></div>
       <div class="row"><label for="pin" style="min-width:220px">PIN för lås och garageportar</label><input type="password" id="pin" placeholder="Tomt = de kan inte öppnas via Google"></div>
+      <div class="row"><label for="sync-interval" style="min-width:220px">Synka enhetslistan automatiskt</label><select id="sync-interval"></select></div>
+      <p class="muted">Lägger regelbundet in en synk så att Google hämtar enhetslistan (nya entiteter, namn, alias och rum) från Home Assistant. Lägen och värden skickas redan direkt med "Rapportera ändringar". <span id="auto-sync-status"></span></p>
     </details>
 
     <details id="google-view">
@@ -213,7 +221,23 @@ const $ = (id) => document.getElementById(id);
 let status = null;
 let allEntities = [];
 let googleIds = null;  // entity ids Google Home has, once fetched
-let settings = { domains: [], entities: {}, report_state: true, secure_devices_pin: "" };
+let settings = { domains: [], entities: {}, report_state: true, secure_devices_pin: "", sync_interval: 0 };
+const openDomains = new Set();  // domains expanded in the list; all start collapsed
+const groupOrder = {};          // entity order per domain, fixed when the domain is expanded
+const DOMAIN_NAMES = {
+  light: "Lampor", switch: "Brytare", scene: "Scener", script: "Skript", automation: "Automationer",
+  climate: "Klimat", cover: "Persienner och portar", fan: "Fläktar", lock: "Lås", media_player: "Mediaspelare",
+  sensor: "Sensorer", binary_sensor: "Binära sensorer", input_boolean: "Hjälpare (av/på)", input_button: "Hjälpare (knapp)",
+  input_select: "Hjälpare (val)", select: "Val", button: "Knappar", vacuum: "Dammsugare", alarm_control_panel: "Larm",
+  camera: "Kameror", humidifier: "Luftfuktare", water_heater: "Varmvattenberedare", group: "Grupper", event: "Händelser", valve: "Ventiler",
+};
+function intervalLabel(m) {
+  if (!m) return "Av";
+  if (m < 60) return `Var ${m}:e minut`;
+  if (m === 60) return "Varje timme";
+  if (m === 1440) return "En gång om dygnet";
+  return `Var ${m / 60}:e timme`;
+}
 
 async function api(path, opts = {}) {
   const res = await fetch("api/" + path, {
@@ -356,29 +380,61 @@ function renderDomains() {
     .join("");
 }
 
-function renderRows() {
-  const q = $("search").value.trim().toLowerCase();
-  const onlyExposed = $("only-exposed").checked;
-  let shown = 0, exposed = 0;
-  const html = [];
-  for (const e of allEntities) {
-    const on = isExposed(e);
-    if (on) exposed++;
-    if (onlyExposed && !on) continue;
-    if (q && !(`${e.name} ${e.entity_id} ${e.area} ${(e.ha_aliases || []).join(" ")}`.toLowerCase().includes(q))) continue;
-    shown++;
-    const s = setting(e.entity_id);
-    const override = s.expose === true || s.expose === false;
-    html.push(`<tr data-id="${esc(e.entity_id)}">
+function sortedGroup(domain, list) {
+  // Shared entities first, then by name. Fixed while the group is open, so rows don't jump on a click.
+  if (!groupOrder[domain]) {
+    groupOrder[domain] = [...list]
+      .sort((a, b) => (isExposed(b) - isExposed(a)) || a.name.localeCompare(b.name, "sv"))
+      .map((e) => e.entity_id);
+  }
+  const pos = Object.fromEntries(groupOrder[domain].map((id, i) => [id, i]));
+  return [...list].sort((a, b) => (pos[a.entity_id] ?? 1e9) - (pos[b.entity_id] ?? 1e9));
+}
+
+function entityRow(e, on) {
+  const s = setting(e.entity_id);
+  const override = s.expose === true || s.expose === false;
+  return `<tr data-id="${esc(e.entity_id)}">
       <td><input type="checkbox" data-f="expose" ${on ? "checked" : ""}></td>
       <td>${esc(e.name)}<br><span class="domain">${esc(e.entity_id)}</span>${googleIds && googleIds.has(e.entity_id) ? ' <span class="in-google">i Google</span>' : ""}${e.assist ? ' <span class="override">Assist</span>' : ""}${override ? ' <span class="override">eget val</span>' : ""}</td>
       <td><input type="text" data-f="name" value="${esc(s.name)}" placeholder="${esc(e.name)}"></td>
       <td>${(e.ha_aliases || []).length ? `<div class="ha-aliases" title="Satt i Home Assistant, skickas till Google automatiskt">${e.ha_aliases.map((a) => `<span class="alias">${esc(a)}</span>`).join(" ")}</div>` : ""}<input type="text" data-f="aliases" value="${esc((s.aliases || []).join(", "))}" placeholder="Extra alias för Google"></td>
       <td><input type="text" data-f="room" value="${esc(s.room)}" placeholder="${esc(e.area)}"></td>
-    </tr>`);
+    </tr>`;
+}
+
+function renderRows() {
+  const q = $("search").value.trim().toLowerCase();
+  const onlyExposed = $("only-exposed").checked;
+  let exposed = 0;
+  const groups = {};
+  for (const e of allEntities) {
+    const on = isExposed(e);
+    if (on) exposed++;
+    if (onlyExposed && !on) continue;
+    if (q && !(`${e.name} ${e.entity_id} ${e.area} ${(e.ha_aliases || []).join(" ")}`.toLowerCase().includes(q))) continue;
+    (groups[e.domain] ||= []).push(e);
+  }
+  const html = [];
+  for (const domain of Object.keys(groups).sort((a, b) => (DOMAIN_NAMES[a] || a).localeCompare(DOMAIN_NAMES[b] || b, "sv"))) {
+    const list = groups[domain];
+    const shared = allEntities.filter((e) => e.domain === domain && isExposed(e)).length;
+    const total = allEntities.filter((e) => e.domain === domain).length;
+    // A search shows its matches without having to open each domain.
+    const open = openDomains.has(domain) || !!q;
+    const label = DOMAIN_NAMES[domain] ? `${DOMAIN_NAMES[domain]} <span class="domain">${esc(domain)}</span>` : esc(domain);
+    const matches = list.length !== total ? ` · ${list.length} visas` : "";
+    html.push(`<tr class="group ${open ? "open" : ""}" data-group="${esc(domain)}"><td colspan="5"><span class="arrow">▸</span> ${label}<span class="muted">${shared} av ${total} delas${matches}</span></td></tr>`);
+    if (open) for (const e of sortedGroup(domain, list)) html.push(entityRow(e, isExposed(e)));
   }
   $("rows").innerHTML = html.join("") || `<tr><td colspan="5" class="muted">Inga entiteter matchar.</td></tr>`;
   $("count").textContent = `${exposed} av ${allEntities.length} entiteter delas med Google.`;
+}
+
+function resetOrder() { for (const d of Object.keys(groupOrder)) delete groupOrder[d]; }
+
+function toggleGroup(domain, open) {
+  if (open) { delete groupOrder[domain]; openDomains.add(domain); } else openDomains.delete(domain);
 }
 
 function setDirty() { $("dirty").textContent = "Osparade ändringar"; }
@@ -387,7 +443,7 @@ $("domains").addEventListener("change", (e) => {
   const d = e.target.dataset.domain;
   if (!d) return;
   settings.domains = e.target.checked ? [...new Set([...settings.domains, d])] : settings.domains.filter((x) => x !== d);
-  renderDomains(); renderRows(); setDirty();
+  resetOrder(); renderDomains(); renderRows(); setDirty();
 });
 
 $("rows").addEventListener("change", (e) => {
@@ -410,7 +466,21 @@ $("rows").addEventListener("change", (e) => {
   setDirty();
 });
 
-$("search").addEventListener("input", renderRows);
+$("search").addEventListener("input", () => {
+  if (!$("search").value.trim()) for (const d of Object.keys(groupOrder)) if (!openDomains.has(d)) delete groupOrder[d];
+  renderRows();
+});
+$("rows").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr.group");
+  if (!tr || $("search").value.trim()) return;
+  toggleGroup(tr.dataset.group, !openDomains.has(tr.dataset.group));
+  renderRows();
+});
+$("btn-expand").addEventListener("click", () => {
+  for (const e of allEntities) if (!openDomains.has(e.domain)) toggleGroup(e.domain, true);
+  renderRows();
+});
+$("btn-collapse").addEventListener("click", () => { openDomains.clear(); renderRows(); });
 $("btn-assist").addEventListener("click", () => {
   const assist = allEntities.filter((e) => e.assist);
   if (!assist.length) { show($("apply-msg"), "Hittade inga entiteter som är exponerade för Assist.", "warn"); return; }
@@ -421,10 +491,11 @@ $("btn-assist").addEventListener("click", () => {
     s.expose = e.assist ? true : null;
     settings.entities[e.entity_id] = s;
   }
-  renderDomains(); renderRows(); setDirty();
+  resetOrder(); renderDomains(); renderRows(); setDirty();
   show($("apply-msg"), `Valde de ${assist.length} entiteter som Assist ser. Tryck Spara och synka för att använda urvalet, eller ladda om sidan för att ångra.`, "ok");
 });
 $("only-exposed").addEventListener("change", renderRows);
+$("sync-interval").addEventListener("change", setDirty);
 
 $("google-view").addEventListener("toggle", () => { if ($("google-view").open) loadGoogleView(); });
 
@@ -548,6 +619,7 @@ $("btn-apply").addEventListener("click", async () => {
   try {
     settings.report_state = $("report-state").checked;
     settings.secure_devices_pin = $("pin").value;
+    settings.sync_interval = Number($("sync-interval").value);
     await api("settings", { body: settings });
     $("dirty").textContent = "";
     const res = await api("apply", { body: {} });
@@ -573,6 +645,12 @@ async function load() {
     settings = JSON.parse(JSON.stringify(status.settings));
     $("report-state").checked = settings.report_state;
     $("pin").value = settings.secure_devices_pin || "";
+    $("sync-interval").innerHTML = (status.sync_intervals || [0]).map((m) =>
+      `<option value="${m}" ${m === settings.sync_interval ? "selected" : ""}>${intervalLabel(m)}</option>`).join("");
+    const a = status.auto_sync;
+    $("auto-sync-status").textContent = !a ? "" : a.ok
+      ? `Senaste automatiska synk: ${new Date(a.time * 1000).toLocaleString("sv-SE")}.`
+      : `Senaste automatiska synk ${new Date(a.time * 1000).toLocaleString("sv-SE")} gick inte: ${a.message}`;
     renderSetup();
     allEntities = (await api("entities")).entities;
     renderDomains();

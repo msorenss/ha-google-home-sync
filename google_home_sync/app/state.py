@@ -16,6 +16,8 @@ DEFAULTS = {
     "report_state": True,
     "secure_devices_pin": "",
     "google_email": "",
+    # Minutes between automatic syncs to Google (0 = off). See server.SYNC_INTERVALS.
+    "sync_interval": 0,
     # The Desktop OAuth client entered in the setup guide (overrides the Configuration tab).
     "oauth_client_id": "",
     "oauth_client_secret": "",

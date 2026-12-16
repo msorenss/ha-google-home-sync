@@ -364,3 +364,31 @@ async def test_check_link_when_nothing_is_linked(client, monkeypatch):
     body = await (await client.post("/api/google/check-link", json={})).json()
     assert body["linked"] == [] and body["checked_users"] == 2 and body["project_id"] == "p"
     assert (await (await client.get("/api/status")).json())["google_linked"] is False
+
+
+async def test_sync_interval_is_saved_and_validated(client):
+    status = await (await client.get("/api/status")).json()
+    assert status["settings"]["sync_interval"] == 0 and 60 in status["sync_intervals"]
+    assert (await client.post("/api/settings", json={"sync_interval": 7})).status == 400
+    assert (await client.post("/api/settings", json={"sync_interval": 60})).status == 200
+    assert (await (await client.get("/api/status")).json())["settings"]["sync_interval"] == 60
+
+
+async def test_auto_sync_runs_once_per_interval(client):
+    app = client.server.app
+    assert await server.auto_sync_once(app, now=0) is False  # off by default
+    await client.post("/api/settings", json={"sync_interval": 15})
+    start = app["rt"]["last_auto_sync"]
+    assert await server.auto_sync_once(app, now=start + 14 * 60) is False
+    assert await server.auto_sync_once(app, now=start + 15 * 60) is True
+    assert app["rt"]["auto_sync"]["ok"] is False  # google_assistant not loaded yet
+    assert client.calls == []
+
+    client.components["list"].append("google_assistant")
+    link(client, "u1")
+    assert await server.auto_sync_once(app, now=start + 29 * 60) is False
+    assert await server.auto_sync_once(app, now=start + 30 * 60) is True
+    assert app["rt"]["auto_sync"] == {"time": start + 30 * 60, "ok": True, "message": ""}
+    assert client.calls == ["google_assistant.request_sync", {"agent_user_id": "u1"}]
+    status = await (await client.get("/api/status")).json()
+    assert status["auto_sync"]["ok"] is True
