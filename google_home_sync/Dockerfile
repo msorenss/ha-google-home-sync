@@ -1,5 +1,5 @@
 # Pinned so every install gets the same base; Dependabot proposes updates.
-FROM ghcr.io/home-assistant/base:3.24-2026.11.1
+FROM ghcr.io/home-assistant/base:3.24-2026.12.0
 
 # hadolint ignore=DL3018
 RUN apk add --no-cache python3 py3-aiohttp py3-yaml py3-cryptography
